@@ -1499,7 +1499,7 @@ function assetVersion(string $relativePath): int
                     <span class="menu-text">Internet Saya</span>
                 </a>
 
-                <a href="upgrade.php" class="menu-item <?= $currentPage === 'upgrade.php' ? 'active' : ''; ?>">
+                <a href="packages.php" class="menu-item <?= $currentPage === 'packages.php' ? 'active' : ''; ?>">
                     <span class="menu-icon"><i class="bi bi-box-seam-fill"></i></span>
                     <span class="menu-text">Paket Internet</span>
                 </a>

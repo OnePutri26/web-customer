@@ -505,8 +505,8 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                 </a>
 
                 <a
-                    href="upgrade.php"
-                    class="menu-item <?= $currentPage === 'upgrade.php' ? 'active' : ''; ?>"
+                    href="packages.php"
+                    class="menu-item <?= $currentPage === 'packages.php' ? 'active' : ''; ?>"
                 >
                     <span class="menu-icon"><i class="bi bi-box-seam-fill"></i></span>
                     <span class="menu-text">Paket Internet</span>

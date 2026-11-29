@@ -560,7 +560,6 @@ $menuMain = [
     ['speedtest.php',      'bi-speedometer2',         'Speed Test'],
     ['complaint.php',      'bi-tools',                'Laporan Gangguan'],
     ['network_status.php', 'bi-globe2',               'Status Jaringan'],
-    ['upgrade.php',        'bi-arrow-up-circle-fill', 'Upgrade Paket'],
     ['chat.php',           'bi-chat-dots-fill',       'Bantuan / Live Chat'],
 ];
 
