@@ -505,6 +505,14 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                 </a>
 
                 <a
+                    href="upgrade.php"
+                    class="menu-item <?= $currentPage === 'upgrade.php' ? 'active' : ''; ?>"
+                >
+                    <span class="menu-icon"><i class="bi bi-box-seam-fill"></i></span>
+                    <span class="menu-text">Paket Internet</span>
+                </a>
+
+                <a
                     href="billing.php"
                     class="menu-item <?= $currentPage === 'billing.php' ? 'active' : ''; ?>"
                 >
@@ -540,14 +548,6 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                 </a>
 
                 <a
-                    href="upgrade.php"
-                    class="menu-item <?= $currentPage === 'upgrade.php' ? 'active' : ''; ?>"
-                >
-                    <span class="menu-icon"><i class="bi bi-arrow-up-circle-fill"></i></span>
-                    <span class="menu-text">Upgrade Paket</span>
-                </a>
-
-                <a
                     href="chat.php"
                     class="menu-item <?= $currentPage === 'chat.php' ? 'active' : ''; ?>"
                 >
@@ -577,11 +577,6 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                     </a>
 
                 <?php elseif ($statusLangganan === 'active'): ?>
-
-                    <a href="upgrade.php" class="menu-item">
-                        <span class="menu-icon"><i class="bi bi-arrow-up-circle-fill"></i></span>
-                        <span class="menu-text">Upgrade Paket</span>
-                    </a>
 
                     <a href="service_request.php" class="menu-item">
                         <span class="menu-icon"><i class="bi bi-plus-circle-fill"></i></span>

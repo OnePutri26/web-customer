@@ -188,11 +188,11 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 $menuMain = [
     ['dashboard.php',      'bi-grid-fill',            'Dashboard'],
     ['usage.php',          'bi-router-fill',          'Internet Saya'],
+    ['upgrade.php',        'bi-box-seam-fill',        'Paket Internet'],
     ['billing.php',        'bi-receipt-cutoff',       'Tagihan & Pembayaran'],
     ['speedtest.php',      'bi-speedometer2',         'Speed Test'],
     ['complaint.php',      'bi-tools',                'Laporan Gangguan'],
     ['network_status.php', 'bi-globe2',               'Status Jaringan'],
-    ['upgrade.php',        'bi-arrow-up-circle-fill', 'Upgrade Paket'],
     ['chat.php',           'bi-chat-dots-fill',       'Bantuan / Live Chat'],
 ];
 

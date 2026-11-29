@@ -383,6 +383,14 @@ $engineVersion = $engineAvailable ? (int) filemtime($enginePath) : 1;
                 </a>
 
                 <a
+                    href="upgrade.php"
+                    class="menu-item <?= $currentPage === 'upgrade.php' ? 'active' : ''; ?>"
+                >
+                    <span class="menu-icon"><i class="bi bi-box-seam-fill"></i></span>
+                    <span class="menu-text">Paket Internet</span>
+                </a>
+
+                <a
                     href="billing.php"
                     class="menu-item <?= $currentPage === 'billing.php' ? 'active' : ''; ?>"
                 >
@@ -419,14 +427,6 @@ $engineVersion = $engineAvailable ? (int) filemtime($enginePath) : 1;
                 </a>
 
                 <a
-                    href="upgrade.php"
-                    class="menu-item <?= $currentPage === 'upgrade.php' ? 'active' : ''; ?>"
-                >
-                    <span class="menu-icon"><i class="bi bi-arrow-up-circle-fill"></i></span>
-                    <span class="menu-text">Upgrade Paket</span>
-                </a>
-
-                <a
                     href="chat.php"
                     class="menu-item <?= $currentPage === 'chat.php' ? 'active' : ''; ?>"
                 >
@@ -449,11 +449,6 @@ $engineVersion = $engineAvailable ? (int) filemtime($enginePath) : 1;
                         <span class="menu-text">Status Pemasangan</span>
                     </a>
                 <?php elseif ($statusLangganan === 'active'): ?>
-                    <a href="upgrade.php" class="menu-item">
-                        <span class="menu-icon"><i class="bi bi-arrow-up-circle-fill"></i></span>
-                        <span class="menu-text">Upgrade Paket</span>
-                    </a>
-
                     <a href="service_request.php" class="menu-item">
                         <span class="menu-icon"><i class="bi bi-plus-circle-fill"></i></span>
                         <span class="menu-text">Layanan Tambahan</span>

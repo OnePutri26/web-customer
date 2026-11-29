@@ -1499,6 +1499,11 @@ function assetVersion(string $relativePath): int
                     <span class="menu-text">Internet Saya</span>
                 </a>
 
+                <a href="upgrade.php" class="menu-item <?= $currentPage === 'upgrade.php' ? 'active' : ''; ?>">
+                    <span class="menu-icon"><i class="bi bi-box-seam-fill"></i></span>
+                    <span class="menu-text">Paket Internet</span>
+                </a>
+
                 <a href="billing.php" class="menu-item <?= $currentPage === 'billing.php' ? 'active' : ''; ?>">
                     <span class="menu-icon"><i class="bi bi-receipt-cutoff"></i></span>
                     <span class="menu-text">Tagihan Saya</span>
@@ -1520,11 +1525,6 @@ function assetVersion(string $relativePath): int
                 <a href="network_status.php" class="menu-item <?= $currentPage === 'network_status.php' ? 'active' : ''; ?>">
                     <span class="menu-icon"><i class="bi bi-globe2"></i></span>
                     <span class="menu-text">Status Jaringan</span>
-                </a>
-
-                <a href="upgrade.php" class="menu-item <?= $currentPage === 'upgrade.php' ? 'active' : ''; ?>">
-                    <span class="menu-icon"><i class="bi bi-arrow-up-circle-fill"></i></span>
-                    <span class="menu-text">Upgrade Paket</span>
                 </a>
 
                 <a href="chat.php" class="menu-item <?= $currentPage === 'chat.php' ? 'active' : ''; ?>">
@@ -1554,11 +1554,6 @@ function assetVersion(string $relativePath): int
                     </a>
 
                 <?php elseif ($statusLangganan === 'active'): ?>
-
-                    <a href="upgrade.php" class="menu-item">
-                        <span class="menu-icon"><i class="bi bi-arrow-up-circle-fill"></i></span>
-                        <span class="menu-text">Upgrade Paket</span>
-                    </a>
 
                     <a href="service_request.php" class="menu-item">
                         <span class="menu-icon"><i class="bi bi-plus-circle-fill"></i></span>
