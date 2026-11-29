@@ -39,6 +39,9 @@ $debugDetail = static function (Throwable $e) use ($pembayaranDebug): string {
 
 require_once __DIR__ . '/config/app.php';
 
+/* Perhitungan billing: markup 20%, lalu dibagi 50% Customer / 50% Internal. */
+require_once __DIR__ . '/config/billing_split.php';
+
 /* ------------------------------------------------------------------
    Muat config/xendit.php dengan aman
    ------------------------------------------------------------------ */
@@ -114,6 +117,24 @@ $requiredCols = [
     'xendit_invoice_id',
     'xendit_invoice_url',
 ];
+
+/*
+ * Kolom OPSIONAL untuk menyimpan rincian pembagian billing.
+ * Jika kolom ada, rincian ikut disimpan. Jika belum ada, pembayaran tetap
+ * berjalan normal (tidak menimbulkan error). SQL untuk menambahkannya:
+ *
+ *   ALTER TABLE pembayaran
+ *     ADD COLUMN harga_asli      DECIMAL(15,2) NULL DEFAULT NULL,
+ *     ADD COLUMN markup          DECIMAL(15,2) NULL DEFAULT NULL,
+ *     ADD COLUMN total_markup    DECIMAL(15,2) NULL DEFAULT NULL,
+ *     ADD COLUMN bagian_customer DECIMAL(15,2) NULL DEFAULT NULL,
+ *     ADD COLUMN bagian_internal DECIMAL(15,2) NULL DEFAULT NULL;
+ */
+$splitCols = ['harga_asli', 'markup', 'total_markup', 'bagian_customer', 'bagian_internal'];
+$availableSplitCols = $pembayaranCols
+    ? array_values(array_intersect($splitCols, $pembayaranCols))
+    : [];
+
 $missingCols = $pembayaranCols
     ? array_values(array_diff($requiredCols, $pembayaranCols))
     : [];
@@ -203,7 +224,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     throw new RuntimeException('Invoice Xendit untuk tagihan ini sedang diproses.');
                 }
 
-                $amount = (float) $tagihan['jumlah'];   // nominal tagihan (tanpa biaya layanan)
+                $amount = (float) $tagihan['jumlah'];   // harga asli tagihan (sebelum markup, tanpa biaya layanan)
                 if (
                     !is_finite($amount)
                     || $amount <= 0
@@ -213,18 +234,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     throw new RuntimeException('Nominal tagihan tidak valid.');
                 }
 
-                // Biaya layanan dihitung dari metode pembayaran yang dipilih:
+                // Markup 20% dari harga asli, lalu total setelah markup dibagi
+                // 50% Customer / 50% Internal. Yang ditagihkan ke pelanggan
+                // lewat Xendit adalah bagian Customer.
+                $split = billingSplit($amount);
+                $customerAmount = (int) $split['customer'];
+
+                if ($customerAmount <= 0) {
+                    throw new RuntimeException('Nominal bagian customer tidak valid.');
+                }
+
+                // Biaya layanan dihitung dari metode pembayaran yang dipilih
+                // (berdasarkan bagian Customer yang dibayar):
                 // persen untuk 7 metode tertentu, flat Rp 5.000 untuk metode lainnya.
                 // Aturannya ada di xenditFeeOptions() pada config/xendit.php.
-                $fee = xenditCustomerFee((int) round($amount), $feeOption);
-                $total = $amount + $fee;
+                $fee = xenditCustomerFee($customerAmount, $feeOption);
+                $total = $customerAmount + $fee;
 
                 $externalId = 'YESNET-C' . $customerId . '-' . strtoupper(bin2hex(random_bytes(16)));
                 $paymentNumber = 'PAY-' . strtoupper(bin2hex(random_bytes(8)));
                 $method = 'Xendit ' . $feeOption['label'];
                 $pending = 'PENDING';
 
-                // jumlah = tagihan + biaya layanan; biaya_layanan disimpan terpisah untuk pembukuan
+                // jumlah = bagian customer + biaya layanan; biaya_layanan disimpan terpisah untuk pembukuan
                 $stmt = $conn->prepare(
                     "INSERT INTO pembayaran
                         (id_tagihan, id_customer, nomor_pembayaran, jumlah, biaya_layanan,
@@ -247,21 +279,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 $paymentId = (int) $conn->insert_id;
                 $stmt->close();
 
+                // Simpan rincian pembagian billing jika kolomnya tersedia.
+                if ($availableSplitCols) {
+                    $splitValues = [
+                        'harga_asli'      => (float) $split['harga_asli'],
+                        'markup'          => (float) $split['markup'],
+                        'total_markup'    => (float) $split['total'],
+                        'bagian_customer' => (float) $split['customer'],
+                        'bagian_internal' => (float) $split['internal'],
+                    ];
+
+                    $setParts = [];
+                    $setValues = [];
+                    foreach ($availableSplitCols as $col) {
+                        $setParts[] = '`' . $col . '` = ?';
+                        $setValues[] = $splitValues[$col];
+                    }
+                    $setValues[] = $paymentId;
+
+                    $stmt = $conn->prepare(
+                        'UPDATE pembayaran SET ' . implode(', ', $setParts) . ' WHERE id = ? LIMIT 1'
+                    );
+                    $stmt->bind_param(str_repeat('d', count($availableSplitCols)) . 'i', ...$setValues);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+
                 $baseUrl = xenditConfig()['app_url'];
                 $invoicePayload = [
                     'external_id' => $externalId,
                     'amount' => (int) round($total),
                     'currency' => 'IDR',
-                    'description' => 'Pembayaran tagihan ' . (string) $tagihan['nomor_tagihan'],
+                    'description' => 'Pembayaran tagihan ' . (string) $tagihan['nomor_tagihan']
+                        . ' (Bagian Customer ' . (int) $split['customer_persen'] . '%)',
                     'invoice_duration' => 259200,
                     // Kunci invoice ke metode yang dipilih agar fee sesuai dengan metode yang dipakai.
                     'payment_methods' => $feeOption['channels'],
                     'success_redirect_url' => $baseUrl . '/hasil_pembayaran.php?id=' . $paymentId,
                     'failure_redirect_url' => $baseUrl . '/hasil_pembayaran.php?id=' . $paymentId,
                     'items' => [[
-                        'name' => 'Tagihan ' . (string) $tagihan['nomor_tagihan'],
+                        'name' => 'Tagihan ' . (string) $tagihan['nomor_tagihan']
+                            . ' - Bagian Customer ' . (int) $split['customer_persen'] . '%',
                         'quantity' => 1,
-                        'price' => (int) round($amount),
+                        'price' => $customerAmount,
                     ]],
                 ];
                 if ($fee > 0) {
@@ -399,7 +459,11 @@ $hasPendingInvoice = $payment
 // Rincian yang ditampilkan ke pelanggan.
 // Jika sudah ada invoice pending, pakai angka yang tersimpan di invoice tersebut.
 // Jika belum, biaya layanan dihitung di sisi browser sesuai metode yang dipilih.
-$tagihanTampil = $tagihan ? (float) $tagihan['jumlah'] : 0.0;
+$tagihanTampil = $tagihan ? (float) $tagihan['jumlah'] : 0.0;   // harga asli
+
+// Rincian markup + pembagian Customer / Internal (otomatis per nominal tagihan).
+$splitTampil = billingSplit($tagihanTampil);
+$customerTampil = (float) $splitTampil['customer'];               // yang dibayar pelanggan
 
 $feeOptions = [];
 if ($xenditLoadError === '') {
@@ -418,10 +482,10 @@ if ($xenditLoadError === '') {
 
 if ($hasPendingInvoice) {
     $feeTampil = (float) ($payment['biaya_layanan'] ?? 0);
-    $totalTampil = (float) ($payment['jumlah'] ?? ($tagihanTampil + $feeTampil));
+    $totalTampil = (float) ($payment['jumlah'] ?? ($customerTampil + $feeTampil));
 } else {
     $feeTampil = 0.0;
-    $totalTampil = $tagihanTampil;
+    $totalTampil = $customerTampil;
 }
 
 // Pertahankan pilihan metode jika halaman dimuat ulang setelah error.
@@ -446,7 +510,12 @@ require __DIR__ . '/inc/header.php';
     <?php endif; ?>
     <?php if ($tagihan): ?>
         <div class="sum"><span>No. tagihan</span><b><?= e($tagihan['nomor_tagihan']) ?></b></div>
-        <div class="sum"><span>Tagihan</span><b><?= rupiah($tagihanTampil) ?></b></div>
+        <div class="sum"><span>Harga asli</span><b><?= rupiah($splitTampil['harga_asli']) ?></b></div>
+        <div class="sum"><span>Markup <?= (int) $splitTampil['markup_persen'] ?>%</span><b><?= rupiah($splitTampil['markup']) ?></b></div>
+        <div class="sum"><span>Total setelah markup</span><b><?= rupiah($splitTampil['total']) ?></b></div>
+        <div class="sum"><span>Bagian Customer (<?= (int) $splitTampil['customer_persen'] ?>%)</span><b><?= rupiah($splitTampil['customer']) ?></b></div>
+        <div class="sum"><span>Bagian Internal (<?= (int) $splitTampil['internal_persen'] ?>%)</span><b><?= rupiah($splitTampil['internal']) ?></b></div>
+        <p class="muted" style="font-size:13px;margin:6px 0 10px">Yang Anda bayar adalah Bagian Customer. Bagian Internal ditanggung oleh pihak internal.</p>
 
         <?php if ($hasPendingInvoice): ?>
             <?php if ($feeTampil > 0): ?>
@@ -462,7 +531,7 @@ require __DIR__ . '/inc/header.php';
                 <?= csrf_field() ?>
                 <p style="margin:12px 0 6px"><b>Pilih metode pembayaran</b></p>
                 <?php foreach ($feeOptions as $key => $opt):
-                    $optFee = xenditCustomerFee((int) round($tagihanTampil), $opt); ?>
+                    $optFee = xenditCustomerFee((int) round($customerTampil), $opt); ?>
                     <label class="sum" style="cursor:pointer">
                         <span>
                             <input type="radio" name="metode" value="<?= e($key) ?>"
@@ -481,7 +550,7 @@ require __DIR__ . '/inc/header.php';
             </form>
             <script>
             (function () {
-                var bill = <?= (int) round($tagihanTampil) ?>;
+                var bill = <?= (int) round($customerTampil) ?>; // bagian customer
                 var fmt = function (n) { return 'Rp ' + n.toLocaleString('id-ID'); };
                 function update() {
                     var r = document.querySelector('input[name="metode"]:checked');

@@ -1,0 +1,858 @@
+@import url('theme.css');
+
+/* =========================================================
+   BILLING PAGE (Tagihan Saya)
+   Melengkapi dashboard.css. Pastikan dashboard.css dimuat
+   lebih dulu di billing.php, lalu file ini.
+   Semua class khusus halaman ini memakai prefix "bill-".
+========================================================= */
+
+
+/* =========================================================
+   HEADER & STATS
+========================================================= */
+
+.bill-head {
+    margin-top: 0;
+}
+
+.bill-stats {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.bill-stats .stat-value {
+    font-size: 19px;
+    line-height: 1.15;
+}
+
+.bill-stats .stat-label {
+    font-size: 9px;
+}
+
+.bill-stats .stat-tag {
+    font-size: 7px;
+}
+
+.bill-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(280px, .9fr);
+    align-items: stretch;
+}
+
+.bill-grid .main-column,
+.bill-grid .side-column {
+    height: 100%;
+}
+
+
+/* =========================================================
+   STATUS BADGE
+========================================================= */
+
+.bill-status {
+    width: fit-content;
+    padding: 5px 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 999px;
+    font-size: 9px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.bill-status.paid {
+    color: #15803d;
+    background: #ecfdf3;
+}
+
+.bill-status.pending {
+    color: #2563eb;
+    background: #eaf2ff;
+}
+
+.bill-status.unpaid {
+    color: #b45309;
+    background: #fff7e6;
+}
+
+.bill-status.overdue {
+    color: #dc2626;
+    background: #fff1f2;
+}
+
+.status-pill {
+    padding: 5px 9px;
+    border-radius: 999px;
+    color: #9a6700;
+    background: #fff7e6;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: .04em;
+}
+
+
+/* =========================================================
+   INVOICE HERO
+========================================================= */
+
+.bill-invoice {
+    position: relative;
+    min-height: 320px;
+    height: 100%;
+    padding: 28px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    border-radius: 22px;
+    color: #fff;
+    background: linear-gradient(120deg, #123f9e 0%, #1d58c8 48%, #3477df 100%);
+    box-shadow: 0 20px 45px rgba(37, 99, 235, .18);
+}
+
+.bill-invoice.no-invoice {
+    background: linear-gradient(120deg, #0f5a46 0%, #178a64 55%, #22a86f 100%);
+    box-shadow: 0 20px 45px rgba(22, 163, 74, .16);
+}
+
+.bill-invoice-deco {
+    position: absolute;
+    right: -90px;
+    top: -170px;
+    width: 340px;
+    height: 340px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .07);
+    pointer-events: none;
+}
+
+.bill-invoice::after {
+    content: "";
+    position: absolute;
+    right: 12%;
+    bottom: -140px;
+    width: 230px;
+    height: 230px;
+    border: 1px solid rgba(255, 255, 255, .10);
+    border-radius: 50%;
+    pointer-events: none;
+}
+
+.bill-invoice > * {
+    position: relative;
+    z-index: 1;
+}
+
+.bill-invoice-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.bill-invoice-icon {
+    width: 46px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 255, 255, .18);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, .14);
+    font-size: 20px;
+}
+
+.bill-invoice .bill-status {
+    border: 1px solid rgba(255, 255, 255, .22);
+    background: rgba(255, 255, 255, .92);
+}
+
+.bill-invoice-label {
+    margin-top: 20px;
+    color: rgba(255, 255, 255, .75);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+}
+
+.bill-invoice-amount {
+    margin: 8px 0 0;
+    font-size: clamp(28px, 3.2vw, 40px);
+    line-height: 1.1;
+    font-weight: 800;
+    letter-spacing: -.8px;
+}
+
+.bill-invoice-amount.bill-invoice-empty {
+    font-size: clamp(22px, 2.4vw, 28px);
+}
+
+.bill-invoice-note {
+    margin: 8px 0 0;
+    color: rgba(255, 255, 255, .8);
+    font-size: 11px;
+    line-height: 1.6;
+}
+
+.bill-invoice-meta {
+    margin-top: auto;
+    padding-top: 20px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.bill-invoice.has-invoice .bill-invoice-meta {
+    margin-top: 24px;
+    border-top: 1px solid rgba(255, 255, 255, .20);
+}
+
+.bill-invoice-meta span {
+    display: block;
+    color: rgba(255, 255, 255, .68);
+    font-size: 9px;
+    font-weight: 600;
+}
+
+.bill-invoice-meta strong {
+    display: block;
+    margin-top: 4px;
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 800;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Rincian pembagian billing (markup + Customer / Internal) */
+.bill-split {
+    margin: 18px 0 0;
+    padding: 14px 16px;
+    border: 1px solid rgba(255, 255, 255, .20);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, .08);
+}
+
+.bill-split > div {
+    padding: 6px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 14px;
+}
+
+.bill-split dt {
+    color: rgba(255, 255, 255, .72);
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.bill-split dd {
+    margin: 0;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.bill-split .bill-split-total {
+    margin-top: 4px;
+    padding-top: 10px;
+    border-top: 1px dashed rgba(255, 255, 255, .25);
+}
+
+.bill-split .bill-split-customer dd {
+    font-size: 14px;
+}
+
+.bill-split .bill-split-internal dt,
+.bill-split .bill-split-internal dd {
+    color: rgba(255, 255, 255, .78);
+}
+
+/* CID di catatan pembayaran */
+.bill-invoice-note strong {
+    padding: 1px 7px;
+    border-radius: 6px;
+    color: #fff;
+    background: rgba(255, 255, 255, .16);
+    font-weight: 800;
+    letter-spacing: .3px;
+    white-space: nowrap;
+}
+
+/* Catatan + tombol bayar selalu di bagian bawah kartu */
+.bill-invoice.no-invoice .bill-pay-note {
+    margin-top: auto;
+    padding-top: 20px;
+}
+
+.bill-pay-button {
+    position: relative;
+    z-index: 2;
+    width: fit-content;
+    min-height: 44px;              /* ukuran area tap yang nyaman di HP */
+    margin-top: 16px;
+    padding: 0 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 0;
+    border-radius: 12px;
+    background: #fff;
+    color: #1d4ed8;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1;
+    text-decoration: none;         /* hapus underline bawaan Bootstrap */
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;    /* hilangkan delay tap di mobile */
+    box-shadow: 0 9px 22px rgba(8, 45, 125, .18);
+    transition: transform .2s ease, box-shadow .2s ease, background .2s ease, color .2s ease;
+}
+
+.bill-pay-button i {
+    font-size: 13px;
+    transition: transform .2s ease;
+}
+
+.bill-pay-button:hover,
+.bill-pay-button:focus {
+    color: #123f9e;
+    background: #eff6ff;
+    text-decoration: none;
+}
+
+.bill-pay-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 13px 28px rgba(8, 45, 125, .26);
+}
+
+.bill-pay-button:hover i {
+    transform: translate(2px, -2px);
+}
+
+/* Efek saat ditekan (tap) */
+.bill-pay-button:active {
+    transform: translateY(0) scale(.97);
+    background: #dbeafe;
+    box-shadow: 0 5px 14px rgba(8, 45, 125, .20);
+}
+
+/* Warna tombol di kartu hijau (tidak ada tagihan) */
+.bill-invoice.no-invoice .bill-pay-button {
+    color: #0f5a46;
+    box-shadow: 0 9px 22px rgba(10, 70, 50, .20);
+}
+
+.bill-invoice.no-invoice .bill-pay-button:hover,
+.bill-invoice.no-invoice .bill-pay-button:focus {
+    color: #0b4536;
+    background: #ecfdf3;
+}
+
+.bill-invoice.no-invoice .bill-pay-button:active {
+    background: #d1fae5;
+}
+
+.bill-pay-button:focus-visible,
+.bill-tip-link:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 3px;
+}
+
+
+/* =========================================================
+   DETAIL LAYANAN
+========================================================= */
+
+.bill-service {
+    height: 100%;
+}
+
+.bill-package {
+    margin-top: 16px;
+    padding: 13px;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    border: 1px solid #e8eef7;
+    border-radius: 13px;
+    background: linear-gradient(135deg, #f7faff, #fff);
+}
+
+.bill-package-icon {
+    width: 46px;
+    height: 46px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 13px;
+    color: #fff;
+    background: linear-gradient(135deg, #2563eb, #4c8cf4);
+    font-size: 19px;
+    box-shadow: 0 8px 20px rgba(37, 99, 235, .18);
+}
+
+.bill-package > div:last-child {
+    min-width: 0;
+}
+
+.bill-package strong {
+    display: block;
+    overflow: hidden;
+    color: #1d293b;
+    font-size: 13px;
+    font-weight: 800;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bill-package span {
+    display: block;
+    margin-top: 2px;
+    color: #2563eb;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+.bill-package small {
+    display: block;
+    margin-top: 2px;
+    color: #94a3b8;
+    font-size: 9px;
+}
+
+.bill-details {
+    margin: 12px 0 0;
+}
+
+.bill-details > div {
+    padding: 11px 0;
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    border-bottom: 1px solid #edf1f6;
+}
+
+.bill-details > div:last-child {
+    border-bottom: 0;
+}
+
+.bill-details dt {
+    flex-shrink: 0;
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.bill-details dd {
+    min-width: 0;
+    margin: 0;
+    color: #263246;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+
+/* =========================================================
+   RIWAYAT PEMBAYARAN
+========================================================= */
+
+.bill-history {
+    margin-top: 14px;
+    scroll-margin-top: 90px;
+}
+
+.bill-history .card-heading p {
+    margin-top: 4px;
+}
+
+.bill-history-icon {
+    width: 38px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 11px;
+    color: #2563eb;
+    background: #eaf2ff;
+    font-size: 15px;
+}
+
+.bill-table-wrap {
+    margin-top: 14px;
+    overflow-x: auto;
+}
+
+.bill-table {
+    width: 100%;
+    min-width: 640px;
+    border-collapse: collapse;
+}
+
+.bill-table th {
+    padding: 0 12px 10px;
+    border-bottom: 1px solid #edf1f5;
+    color: #a0aaba;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: .06em;
+    text-align: left;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.bill-table td {
+    padding: 13px 12px;
+    border-bottom: 1px solid #f1f3f7;
+    color: #64748b;
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.bill-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.bill-table tbody tr:hover {
+    background: #f8fbff;
+}
+
+.bill-table td strong {
+    color: #334155;
+    font-weight: 700;
+}
+
+.bill-table td .bill-invoice-no {
+    color: #2563eb;
+    font-weight: 800;
+}
+
+.bill-table td.bill-empty {
+    height: 170px;
+    padding: 0;
+    text-align: center;
+    white-space: normal;
+}
+
+.bill-empty i {
+    display: block;
+    margin-bottom: 8px;
+    color: #b3bdcb;
+    font-size: 26px;
+}
+
+.bill-empty strong {
+    display: block;
+    color: #64748b;
+    font-size: 11px;
+}
+
+.bill-empty span {
+    display: block;
+    margin-top: 4px;
+    color: #a0aaba;
+    font-size: 9px;
+}
+
+
+/* =========================================================
+   TIPS
+========================================================= */
+
+.bill-tips {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+}
+
+.bill-tip {
+    min-height: 72px;
+    padding: 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: var(--shadow-sm);
+}
+
+.bill-tip-link {
+    transition: .22s ease;
+}
+
+.bill-tip-link:hover {
+    transform: translateY(-3px);
+    border-color: #dce5f2;
+    box-shadow: var(--shadow);
+}
+
+.bill-tip-link:focus-visible {
+    outline-color: var(--primary);
+}
+
+.bill-tip-icon {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 11px;
+    font-size: 15px;
+}
+
+.bill-tip-icon.green {
+    color: #16a34a;
+    background: #ecfdf3;
+}
+
+.bill-tip-icon.blue {
+    color: #2563eb;
+    background: #eaf2ff;
+}
+
+.bill-tip-icon.purple {
+    color: #8b5cf6;
+    background: #f3efff;
+}
+
+.bill-tip strong {
+    display: block;
+    color: #334155;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.bill-tip span {
+    display: block;
+    margin-top: 3px;
+    color: #94a3b8;
+    font-size: 9px;
+    line-height: 1.5;
+}
+
+.bill-tip-link span {
+    color: #3972d4;
+    font-weight: 700;
+}
+
+
+/* =========================================================
+   DARK THEME
+========================================================= */
+
+.dashboard-page[data-theme="dark"] .bill-package,
+.dashboard-page[data-theme="dark"] .bill-tip {
+    border-color: #26354a;
+    background: #172437;
+    box-shadow: none;
+}
+
+.dashboard-page[data-theme="dark"] .bill-details > div,
+.dashboard-page[data-theme="dark"] .bill-table th {
+    border-color: #26354a;
+}
+
+.dashboard-page[data-theme="dark"] .bill-table td {
+    border-color: #1f2d42;
+    color: #9cadc2;
+}
+
+.dashboard-page[data-theme="dark"] .bill-table th,
+.dashboard-page[data-theme="dark"] .bill-details dt,
+.dashboard-page[data-theme="dark"] .bill-tip span,
+.dashboard-page[data-theme="dark"] .bill-package small {
+    color: #8396ae;
+}
+
+.dashboard-page[data-theme="dark"] .bill-table tbody tr:hover {
+    background: #162234;
+}
+
+.dashboard-page[data-theme="dark"] .bill-table td strong,
+.dashboard-page[data-theme="dark"] .bill-details dd,
+.dashboard-page[data-theme="dark"] .bill-package strong,
+.dashboard-page[data-theme="dark"] .bill-tip strong,
+.dashboard-page[data-theme="dark"] .bill-empty strong,
+.dashboard-page[data-theme="dark"] .section-title-row h2 {
+    color: #e7eef9;
+}
+
+.dashboard-page[data-theme="dark"] .bill-table td .bill-invoice-no,
+.dashboard-page[data-theme="dark"] .bill-package span,
+.dashboard-page[data-theme="dark"] .bill-tip-link span {
+    color: #7fb0ff;
+}
+
+.dashboard-page[data-theme="dark"] .bill-empty span {
+    color: #8396ae;
+}
+
+.dashboard-page[data-theme="dark"] .bill-history-icon {
+    color: #8bb7ff;
+    background: #1d2c42;
+}
+
+.dashboard-page[data-theme="dark"] .bill-status.paid {
+    color: #6ee7a0;
+    background: #12301f;
+}
+
+.dashboard-page[data-theme="dark"] .bill-status.pending {
+    color: #8bb7ff;
+    background: #17294a;
+}
+
+.dashboard-page[data-theme="dark"] .bill-status.unpaid {
+    color: #f0c36a;
+    background: #3a2f16;
+}
+
+.dashboard-page[data-theme="dark"] .bill-status.overdue {
+    color: #ff9c96;
+    background: #3b1c1f;
+}
+
+/* Status pada kartu invoice tetap terbaca di atas latar gradien */
+.dashboard-page[data-theme="dark"] .bill-invoice .bill-status {
+    background: rgba(255, 255, 255, .92);
+}
+
+.dashboard-page[data-theme="dark"] .bill-invoice .bill-status.paid {
+    color: #15803d;
+}
+
+.dashboard-page[data-theme="dark"] .bill-invoice .bill-status.pending {
+    color: #2563eb;
+}
+
+.dashboard-page[data-theme="dark"] .bill-invoice .bill-status.unpaid {
+    color: #b45309;
+}
+
+.dashboard-page[data-theme="dark"] .bill-invoice .bill-status.overdue {
+    color: #dc2626;
+}
+
+/* Tombol bayar tetap putih & terbaca di tema gelap */
+.dashboard-page[data-theme="dark"] .bill-invoice .bill-pay-button {
+    background: #fff;
+    color: #1d4ed8;
+}
+
+.dashboard-page[data-theme="dark"] .bill-invoice.no-invoice .bill-pay-button {
+    color: #0f5a46;
+}
+
+.dashboard-page[data-theme="dark"] .bill-invoice .bill-pay-button:hover {
+    background: #eff6ff;
+}
+
+.dashboard-page[data-theme="dark"] .status-pill {
+    color: #f0c36a;
+    background: #3a2f16;
+}
+
+
+/* =========================================================
+   RESPONSIVE
+========================================================= */
+
+@media (max-width: 1100px) {
+
+    .bill-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .bill-grid .main-column,
+    .bill-grid .side-column {
+        height: auto;
+    }
+
+    .bill-grid .side-column {
+        display: flex;
+    }
+
+    .bill-invoice {
+        min-height: 0;
+    }
+
+}
+
+@media (max-width: 900px) {
+
+    .bill-stats {
+        grid-template-columns: repeat(3, 1fr);
+    }
+
+    .bill-tips {
+        grid-template-columns: 1fr;
+    }
+
+}
+
+@media (max-width: 700px) {
+
+    .bill-stats {
+        grid-template-columns: 1fr;
+    }
+
+    .bill-invoice {
+        padding: 22px;
+        border-radius: 18px;
+    }
+
+    .bill-invoice-meta {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+}
+
+@media (max-width: 500px) {
+
+    .bill-invoice {
+        padding: 20px 18px;
+    }
+
+    .bill-invoice-meta {
+        grid-template-columns: 1fr;
+        gap: 12px;
+    }
+
+    .bill-pay-button {
+        width: 100%;
+        min-height: 48px;
+        font-size: 13px;
+    }
+
+    .bill-table {
+        min-width: 600px;
+    }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .bill-pay-button,
+    .bill-pay-button i,
+    .bill-tip-link {
+        transition: none;
+    }
+
+    .bill-pay-button:hover,
+    .bill-pay-button:active,
+    .bill-pay-button:hover i {
+        transform: none;
+    }
+
+}
