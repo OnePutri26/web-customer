@@ -210,6 +210,35 @@ function regionLabel($value): string
     return $map[$key] ?? trim((string) $value);
 }
 
+/**
+ * Kunci wilayah untuk memisahkan katalog: 'surabaya' | 'jakarta' | '' (tidak dikenal).
+ * Menerima nilai database seperti "jatim", "Surabaya", "Jawa Timur", "jakarta", "DKI Jakarta".
+ */
+function regionKeyOf($value): string
+{
+    $v = normalizeRegion($value);
+    if ($v === '') {
+        return '';
+    }
+    foreach (['jatim', 'surabaya', 'jawa timur', 'sby'] as $needle) {
+        if (str_contains($v, $needle)) {
+            return 'surabaya';
+        }
+    }
+    foreach (['jakarta', 'jkt', 'dki'] as $needle) {
+        if (str_contains($v, $needle)) {
+            return 'jakarta';
+        }
+    }
+    return '';
+}
+
+/** Daftar wilayah katalog paket (kunci URL => label). */
+const PACKAGE_REGIONS = [
+    'surabaya' => 'Surabaya',
+    'jakarta'  => 'Jakarta',
+];
+
 /** Pecah teks fasilitas menjadi daftar butir (baris baru, ; | atau koma). */
 function parseBenefits($text): array
 {
@@ -381,6 +410,27 @@ $currentRegionKey   = normalizeRegion($paketWilayah);
 $applyRegionFilter  = $applyUpgradeFilter && $regionCol !== null && $currentRegionKey !== '';
 $regionUnknown      = $applyUpgradeFilter && $regionCol !== null && $currentRegionKey === '';
 
+/* Wilayah katalog yang dipilih dari menu (?wilayah=surabaya|jakarta).
+   Tanpa parameter: ikut wilayah paket aktif pelanggan, jika tidak diketahui -> Surabaya. */
+$customerRegionKey = regionKeyOf($paketWilayah);
+$wilayahInput = $_GET['wilayah'] ?? '';
+$selectedRegion = is_string($wilayahInput) ? strtolower(trim($wilayahInput)) : '';
+if (!isset(PACKAGE_REGIONS[$selectedRegion])) {
+    $selectedRegion = $customerRegionKey !== '' ? $customerRegionKey : 'surabaya';
+}
+$selectedRegionLabel = PACKAGE_REGIONS[$selectedRegion];
+
+/* Katalog wilayah hanya bisa dipisah jika paket_wifi punya kolom wilayah. */
+$regionCatalogUnavailable = $paketTableReady && $regionCol === null;
+if ($regionCatalogUnavailable) {
+    error_log('Packages YESNET: kolom wilayah tidak ada di paket_wifi, katalog Surabaya/Jakarta tidak dapat dipisah.');
+}
+
+/* Pelanggan aktif hanya bisa upgrade di wilayah paketnya sendiri. */
+$regionMismatch = $applyUpgradeFilter
+    && $customerRegionKey !== ''
+    && $selectedRegion !== $customerRegionKey;
+
 /* Label hanya untuk tampilan. Kunci filter di atas diambil dari nilai asli database. */
 $paketWilayah = regionLabel($paketWilayah);
 
@@ -437,6 +487,14 @@ if (!$paketTableReady) {
         $id = (int) ($row['id'] ?? 0);
         $name = trim((string) ($row['nama_paket'] ?? ''));
         if ($id <= 0 || $name === '') {
+            continue;
+        }
+
+        /* Pisahkan katalog per wilayah: hanya paket di wilayah yang dipilih. */
+        if ($regionCatalogUnavailable || $regionMismatch) {
+            continue;
+        }
+        if (regionKeyOf($row['wilayah'] ?? '') !== $selectedRegion) {
             continue;
         }
 
@@ -509,7 +567,8 @@ if (!$paketTableReady) {
 $totalPackages = count($packages);
 
 /* Pelanggan aktif sudah di paket tertinggi (pada wilayahnya): filter aktif, tidak ada error, dan tidak ada paket lebih tinggi. */
-$highestReached = $applyUpgradeFilter && !$packagesError && !$regionUnknown && $totalPackages === 0;
+$highestReached = $applyUpgradeFilter && !$packagesError && !$regionUnknown
+    && !$regionMismatch && !$regionCatalogUnavailable && $totalPackages === 0;
 
 /* ======================== NOTIFIKASI (hanya jumlah belum dibaca) ======================== */
 
@@ -555,13 +614,18 @@ if ($customerId > 0 && allColumnsExist($conn, 'complaint', ['id_customer'])) {
 $menuMain = [
     ['dashboard.php',      'bi-grid-fill',            'Dashboard'],
     ['usage.php',          'bi-router-fill',          'Internet Saya'],
-    ['packages.php',       'bi-box-seam-fill',        'Paket Internet'],
+    ['#paket-dropdown',    'bi-box-seam-fill',        'Paket Internet'],
     ['billing.php',        'bi-receipt-cutoff',       'Tagihan & Pembayaran'],
     ['speedtest.php',      'bi-speedometer2',         'Speed Test'],
     ['complaint.php',      'bi-tools',                'Laporan Gangguan'],
     ['network_status.php', 'bi-globe2',               'Status Jaringan'],
     ['chat.php',           'bi-chat-dots-fill',       'Bantuan / Live Chat'],
 ];
+
+/* Menu aktif: di halaman ini, cocokkan juga wilayah yang sedang dibuka. */
+$activeHref = $currentPage === 'packages.php'
+    ? 'packages.php?wilayah=' . $selectedRegion
+    : $currentPage;
 
 $menuService = match ($statusLangganan) {
     'belum_berlangganan' => [['../paket.php?mode=direct', 'bi-box-seam-fill', 'Pilih Paket']],
@@ -590,10 +654,10 @@ $heroText = match ($statusLangganan) {
     default              => ['chat.php', 'bi-headset', 'Hubungi CS'],
 };
 
-$listKicker = $applyUpgradeFilter ? 'Pilihan upgrade' : 'Pilihan paket';
-$listTitle  = $applyRegionFilter
-    ? 'Paket upgrade wilayah ' . $paketWilayah
-    : ($applyUpgradeFilter ? 'Paket upgrade untuk kamu' : 'Semua paket YESNET');
+$listKicker = ($applyUpgradeFilter ? 'Pilihan upgrade' : 'Pilihan paket') . ' · ' . $selectedRegionLabel;
+$listTitle  = $applyUpgradeFilter
+    ? 'Paket upgrade wilayah ' . $selectedRegionLabel
+    : 'Paket Internet ' . $selectedRegionLabel;
 
 $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
 ?>
@@ -603,7 +667,7 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0f4cdb">
-    <title>Paket Internet - YESNET</title>
+    <title>Paket Internet <?= e($selectedRegionLabel); ?> - YESNET</title>
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
@@ -611,6 +675,21 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
     <link rel="stylesheet" href="assets/css/portal-unified.css">
     <link rel="stylesheet" href="assets/css/packages.css?v=<?= (int) @filemtime(__DIR__ . '/assets/css/packages.css'); ?>">
     <meta name="notification-csrf" content="<?= $csrfToken; ?>">
+    <style>
+        /* Dropdown menu Paket Internet (Surabaya / Jakarta) */
+        .menu-dropdown > summary { list-style: none; cursor: pointer; user-select: none; }
+        .menu-dropdown > summary::-webkit-details-marker { display: none; }
+        .menu-dropdown > summary::marker { content: ''; }
+        .menu-dropdown-caret { margin-left: auto; font-size: 12px; opacity: .7; transition: transform .2s ease; }
+        .menu-dropdown[open] .menu-dropdown-caret { transform: rotate(180deg); }
+        .menu-submenu { position: relative; display: flex; flex-direction: column; gap: 2px; margin: 4px 0 6px; padding-left: 26px; }
+        .menu-submenu::before { content: ''; position: absolute; left: 25px; top: 6px; bottom: 6px; width: 1px; background: currentColor; opacity: .15; }
+        .menu-subitem { min-height: 0; padding-top: 9px; padding-bottom: 9px; padding-left: 16px; font-size: .92em; }
+        .menu-subdot { width: 6px; height: 6px; margin-right: 10px; flex-shrink: 0; border-radius: 50%; background: currentColor; opacity: .4; }
+        .menu-subitem.is-active { font-weight: 700; color: #3b82f6; }
+        .menu-subitem.is-active .menu-subdot { opacity: 1; background: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, .18); }
+        @media (prefers-reduced-motion: reduce) { .menu-dropdown-caret { transition: none; } }
+    </style>
     <script defer src="assets/js/portal-ui.js"></script>
     <script defer src="assets/js/packages.js"></script>
 </head>
@@ -637,9 +716,31 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
             <div class="menu-section">
                 <div class="menu-label">Utama</div>
                 <?php foreach ($menuMain as [$href, $icon, $label]): ?>
+                    <?php if ($href === '#paket-dropdown'): ?>
+                        <!-- Dropdown Paket Internet: Surabaya / Jakarta -->
+                        <details class="menu-dropdown" <?= $currentPage === 'packages.php' ? 'open' : ''; ?>>
+                            <summary class="menu-item <?= $currentPage === 'packages.php' ? 'active' : ''; ?>">
+                                <span class="menu-icon"><i class="bi <?= e($icon); ?>"></i></span>
+                                <span class="menu-text"><?= e($label); ?></span>
+                                <i class="bi bi-chevron-down menu-dropdown-caret" aria-hidden="true"></i>
+                            </summary>
+                            <div class="menu-submenu">
+                                <?php foreach (PACKAGE_REGIONS as $regionKey => $regionName): ?>
+                                    <?php $isRegionActive = $currentPage === 'packages.php' && $selectedRegion === $regionKey; ?>
+                                    <a href="packages.php?wilayah=<?= e($regionKey); ?>"
+                                       class="menu-item menu-subitem <?= $isRegionActive ? 'is-active' : ''; ?>"
+                                       <?= $isRegionActive ? 'aria-current="page"' : ''; ?>>
+                                        <span class="menu-subdot" aria-hidden="true"></span>
+                                        <span class="menu-text"><?= e($regionName); ?></span>
+                                    </a>
+                                <?php endforeach; ?>
+                            </div>
+                        </details>
+                        <?php continue; ?>
+                    <?php endif; ?>
                     <a href="<?= e($href); ?>"
-                       class="menu-item <?= $currentPage === $href ? 'active' : ''; ?>"
-                       <?= $currentPage === $href ? 'aria-current="page"' : ''; ?>>
+                       class="menu-item <?= $activeHref === $href ? 'active' : ''; ?>"
+                       <?= $activeHref === $href ? 'aria-current="page"' : ''; ?>>
                         <span class="menu-icon"><i class="bi <?= e($icon); ?>"></i></span>
                         <span class="menu-text"><?= e($label); ?></span>
                         <?php if ($href === 'complaint.php' && $totalGangguan > 0): ?>
@@ -697,8 +798,8 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
                     <i class="bi bi-list"></i>
                 </button>
                 <div>
-                    <div class="breadcrumb-text">Customer Portal <span>/</span> Paket Internet</div>
-                    <h1>Paket Internet</h1>
+                    <div class="breadcrumb-text">Customer Portal <span>/</span> Paket Internet <span>/</span> <?= e($selectedRegionLabel); ?></div>
+                    <h1>Paket Internet <?= e($selectedRegionLabel); ?></h1>
                 </div>
             </div>
 
@@ -843,6 +944,28 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
                     <p>Terjadi kendala saat memuat data paket. Silakan coba lagi nanti atau hubungi Customer Service.</p>
                     <a href="chat.php" class="state-button"><i class="bi bi-headset"></i> Hubungi Customer Service</a>
                 </section>
+            <?php elseif ($regionCatalogUnavailable): ?>
+                <section class="state-card plan-state unknown-state">
+                    <div class="state-icon"><i class="bi bi-geo-alt"></i></div>
+                    <span class="state-label">Wilayah paket</span>
+                    <h2>Paket per wilayah belum dapat ditampilkan</h2>
+                    <p>Data wilayah paket belum tersedia, sehingga paket Surabaya dan Jakarta belum dapat dipisahkan. Hubungi Customer Service untuk bantuan.</p>
+                    <a href="chat.php" class="state-button"><i class="bi bi-headset"></i> Hubungi Customer Service</a>
+                </section>
+            <?php elseif ($regionMismatch): ?>
+                <section class="state-card plan-state unknown-state">
+                    <div class="state-icon"><i class="bi bi-geo-alt"></i></div>
+                    <span class="state-label">Wilayah paket</span>
+                    <h2>Paket <?= e($selectedRegionLabel); ?> tidak tersedia untuk akun kamu</h2>
+                    <p>
+                        Paket aktif kamu, <strong><?= e($paketNama); ?></strong>, berada di wilayah
+                        <strong><?= e(PACKAGE_REGIONS[$customerRegionKey]); ?></strong>. Upgrade hanya bisa
+                        dilakukan ke paket di wilayah yang sama.
+                    </p>
+                    <a href="packages.php?wilayah=<?= e($customerRegionKey); ?>" class="state-button">
+                        <i class="bi bi-box-seam-fill"></i> Lihat Paket Internet <?= e(PACKAGE_REGIONS[$customerRegionKey]); ?>
+                    </a>
+                </section>
             <?php elseif ($regionUnknown): ?>
                 <section class="state-card plan-state unknown-state">
                     <div class="state-icon"><i class="bi bi-geo-alt"></i></div>
@@ -872,7 +995,7 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
                     <div class="state-icon"><i class="bi bi-box-seam"></i></div>
                     <span class="state-label">Daftar paket</span>
                     <h2>Belum ada paket yang tersedia</h2>
-                    <p>Saat ini belum ada paket internet yang dapat dipilih. Silakan cek kembali nanti.</p>
+                    <p>Saat ini belum ada paket internet di wilayah <?= e($selectedRegionLabel); ?> yang dapat dipilih. Silakan cek kembali nanti.</p>
                 </section>
             <?php else: ?>
                 <?php if ($applyUpgradeFilter): ?>
