@@ -168,6 +168,59 @@ try {
     }
 }
 
+/**
+ * Expire (nonaktifkan) invoice Xendit lama agar link-nya tidak bisa dibayar lagi.
+ * Memakai xenditExpireInvoice() dari config/xendit.php jika ada; jika tidak,
+ * memanggil API Xendit langsung: POST /invoices/{id}/expire!
+ * Kegagalan hanya dicatat ke log dan tidak menghentikan pembayaran.
+ */
+function pembayaranExpireXenditInvoice(string $invoiceId): void
+{
+    $invoiceId = trim($invoiceId);
+    if ($invoiceId === '') {
+        return;
+    }
+
+    try {
+        if (function_exists('xenditExpireInvoice')) {
+            xenditExpireInvoice($invoiceId);
+            return;
+        }
+
+        $cfg = function_exists('xenditConfig') ? (array) xenditConfig() : [];
+        $key = '';
+        foreach (['secret_key', 'api_key', 'secret', 'key'] as $k) {
+            if (!empty($cfg[$k]) && is_string($cfg[$k])) {
+                $key = $cfg[$k];
+                break;
+            }
+        }
+
+        if ($key === '' || !function_exists('curl_init')) {
+            error_log('Expire invoice Xendit dilewati (API key/cURL tidak tersedia): ' . $invoiceId);
+            return;
+        }
+
+        $ch = curl_init('https://api.xendit.co/invoices/' . rawurlencode($invoiceId) . '/expire!');
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => '',
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_USERPWD        => $key . ':',
+            CURLOPT_TIMEOUT        => 15,
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($httpCode < 200 || $httpCode >= 300) {
+            error_log('Expire invoice Xendit gagal (' . $httpCode . ') ' . $invoiceId . ': ' . (string) $response);
+        }
+    } catch (Throwable $e) {
+        error_log('Expire invoice Xendit error ' . $invoiceId . ': ' . $e->getMessage());
+    }
+}
+
 if (!isCustomer()) {
     redirect('login.php');
 }
@@ -287,6 +340,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
         } else {
             $transactionOpen = false;
             $paymentId = 0;
+            $invoicesToExpire = [];   // invoice lama yang diganti, di-expire setelah commit
             try {
                 $conn->begin_transaction();
                 $transactionOpen = true;
@@ -307,30 +361,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 }
                 if (!in_array(strtolower((string) $tagihan['status']), ['unpaid', 'pending'], true)) {
                     throw new RuntimeException('Tagihan ini tidak lagi dapat dibayar.');
-                }
-
-                // Jika sudah ada invoice Xendit yang masih pending, arahkan ke invoice itu
-                $stmt = $conn->prepare(
-                    "SELECT id, xendit_external_id, xendit_invoice_id, xendit_invoice_url, status
-                     FROM pembayaran
-                     WHERE id_tagihan = ? AND payment_provider = 'xendit'
-                       AND status = 'pending'
-                     ORDER BY id DESC
-                     LIMIT 1
-                     FOR UPDATE"
-                );
-                $stmt->bind_param('i', $tagihanId);
-                $stmt->execute();
-                $payment = $stmt->get_result()->fetch_assoc();
-                $stmt->close();
-
-                if ($payment) {
-                    $conn->commit();
-                    $transactionOpen = false;
-                    if (!empty($payment['xendit_invoice_url'])) {
-                        redirect((string) $payment['xendit_invoice_url']);
-                    }
-                    throw new RuntimeException('Invoice Xendit untuk tagihan ini sedang diproses.');
                 }
 
                 $amount = (float) $tagihan['jumlah'];   // harga paket asli (tanpa biaya tambahan & biaya layanan)
@@ -363,6 +393,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 $paymentNumber = 'PAY-' . strtoupper(bin2hex(random_bytes(8)));
                 $method = 'Xendit ' . $feeOption['label'];
                 $pending = 'PENDING';
+
+                /*
+                 * Invoice pending lama dipakai lagi HANYA jika metode pembayaran
+                 * dan nominalnya sama dengan pilihan sekarang. Jika pelanggan
+                 * memilih metode lain (atau nominal berubah karena aturan billing),
+                 * invoice lama dibatalkan dan dibuat invoice baru sesuai metode
+                 * yang dipilih. Sebelumnya semua pilihan selalu diarahkan ke
+                 * invoice pertama (mis. ShopeePay).
+                 */
+                $stmt = $conn->prepare(
+                    "SELECT id, xendit_invoice_id, xendit_invoice_url, metode_pembayaran, jumlah
+                     FROM pembayaran
+                     WHERE id_tagihan = ? AND payment_provider = 'xendit'
+                       AND status = 'pending'
+                     ORDER BY id DESC
+                     FOR UPDATE"
+                );
+                $stmt->bind_param('i', $tagihanId);
+                $stmt->execute();
+                $pendingRows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+                $stmt->close();
+
+                foreach ($pendingRows as $row) {
+                    $sameInvoice = (string) ($row['metode_pembayaran'] ?? '') === $method
+                        && (int) round((float) ($row['jumlah'] ?? 0)) === (int) round($total)
+                        && !empty($row['xendit_invoice_url']);
+
+                    if ($sameInvoice) {
+                        $conn->commit();
+                        $transactionOpen = false;
+                        redirect((string) $row['xendit_invoice_url']);
+                    }
+                }
+
+                if ($pendingRows) {
+                    $stmt = $conn->prepare(
+                        "UPDATE pembayaran
+                         SET status = 'cancelled', transaction_status = 'REPLACED'
+                         WHERE id_tagihan = ? AND payment_provider = 'xendit'
+                           AND status = 'pending'"
+                    );
+                    $stmt->bind_param('i', $tagihanId);
+                    $stmt->execute();
+                    $stmt->close();
+
+                    foreach ($pendingRows as $row) {
+                        $invoicesToExpire[] = (string) ($row['xendit_invoice_id'] ?? '');
+                    }
+                }
 
                 // jumlah = subtotal customer + biaya layanan; biaya_layanan disimpan terpisah untuk pembukuan
                 if ($hasFeeCol) {
@@ -495,6 +574,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
 
                 $conn->commit();
                 $transactionOpen = false;
+
+                // Nonaktifkan link invoice lama di Xendit (metode/nominal lama).
+                foreach ($invoicesToExpire as $oldInvoiceId) {
+                    pembayaranExpireXenditInvoice($oldInvoiceId);
+                }
+
                 redirect($invoiceUrl);
             } catch (Throwable $e) {
                 if ($transactionOpen) {
@@ -511,6 +596,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                             $stmt->execute();
                             $stmt->close();
                             $conn->commit();
+
+                            // Invoice lama sudah tercatat dibatalkan: nonaktifkan juga di Xendit.
+                            foreach ($invoicesToExpire as $oldInvoiceId) {
+                                pembayaranExpireXenditInvoice($oldInvoiceId);
+                            }
                         } else {
                             // Belum ada yang tersimpan: cukup batalkan transaksi.
                             $conn->rollback();
@@ -555,7 +645,7 @@ if (!$tagihan && $error === '') {
 
 if ($tagihan) {
     try {
-        $want = ['id', 'status', 'payment_provider', 'xendit_invoice_url', 'jumlah', 'biaya_layanan'];
+        $want = ['id', 'status', 'payment_provider', 'xendit_invoice_url', 'jumlah', 'biaya_layanan', 'metode_pembayaran'];
         $have = $pembayaranCols
             ? array_values(array_intersect($want, $pembayaranCols))
             : ['id', 'status'];
@@ -615,6 +705,38 @@ if ($xenditLoadError === '') {
         . ($xenditLoadError !== 'x' ? $xenditLoadError : '');
 }
 
+/*
+ * Cocokkan invoice pending dengan metode yang tersedia & aturan billing sekarang.
+ * Jika nominalnya tidak sesuai (mis. dibuat dengan rumus lama), invoice itu
+ * dianggap tidak berlaku: pelanggan diminta membuat invoice baru.
+ */
+$pendingMethodKey = '';
+$pendingMethodLabel = '';
+$pendingStale = false;
+
+if ($hasPendingInvoice) {
+    $pendingMethodLabel = (string) ($payment['metode_pembayaran'] ?? '');
+    $expectedTotal = null;
+
+    foreach ($feeOptions as $optKey => $opt) {
+        if ('Xendit ' . (string) ($opt['label'] ?? '') === $pendingMethodLabel) {
+            $pendingMethodKey = (string) $optKey;
+            $expectedTotal = (int) round($customerTampil)
+                + (int) xenditCustomerFee((int) round($customerTampil), $opt);
+            break;
+        }
+    }
+
+    if (
+        $expectedTotal !== null
+        && isset($payment['jumlah'])
+        && (int) round((float) $payment['jumlah']) !== $expectedTotal
+    ) {
+        $pendingStale = true;
+        $hasPendingInvoice = false;
+    }
+}
+
 if ($hasPendingInvoice) {
     if (isset($payment['biaya_layanan'])) {
         $feeTampil = (float) $payment['biaya_layanan'];
@@ -630,7 +752,8 @@ if ($hasPendingInvoice) {
 }
 
 // Pertahankan pilihan metode jika halaman dimuat ulang setelah error.
-$selectedMethod = (string) ($_POST['metode'] ?? '');
+// Jika ada invoice pending yang masih berlaku, pilih metodenya secara default.
+$selectedMethod = (string) ($_POST['metode'] ?? $pendingMethodKey);
 if (!isset($feeOptions[$selectedMethod])) {
     $optionKeys = array_keys($feeOptions);
     $selectedMethod = $optionKeys ? (string) $optionKeys[0] : '';
@@ -670,14 +793,22 @@ require __DIR__ . '/inc/header.php';
                 <div class="sum"><span>Biaya layanan pembayaran</span><b><?= rupiah($feeTampil) ?></b></div>
             <?php endif; ?>
             <div class="sum"><span>Total pembayaran</span><b><?= rupiah($totalTampil) ?></b></div>
+            <?php if ($pendingMethodLabel !== ''): ?>
+                <div class="sum"><span>Metode pembayaran</span><b><?= e(preg_replace('/^Xendit\s+/', '', $pendingMethodLabel)) ?></b></div>
+            <?php endif; ?>
             <div class="actions">
                 <a class="btn btn-primary" href="<?= e($payment['xendit_invoice_url']) ?>">Lanjutkan pembayaran di Xendit</a>
             </div>
+        <?php endif; ?>
 
-        <?php elseif (strtolower((string) $tagihan['status']) !== 'paid' && $feeOptions): ?>
+        <?php if ($pendingStale): ?>
+            <div class="alert err" role="alert">Invoice sebelumnya sudah tidak sesuai dengan rincian biaya terbaru. Silakan pilih metode pembayaran dan buat invoice baru.</div>
+        <?php endif; ?>
+
+        <?php if (strtolower((string) $tagihan['status']) !== 'paid' && $feeOptions): ?>
             <form method="post" action="pembayaran.php?tagihan=<?= (int) $tagihanId ?>">
                 <?= csrf_field() ?>
-                <p style="margin:12px 0 6px"><b>Pilih metode pembayaran</b></p>
+                <p style="margin:<?= $hasPendingInvoice ? '22px' : '12px' ?> 0 6px"><b><?= $hasPendingInvoice ? 'Ingin ganti metode pembayaran?' : 'Pilih metode pembayaran' ?></b></p>
                 <?php foreach ($feeOptions as $key => $opt):
                     $optFee = xenditCustomerFee((int) round($customerTampil), $opt); ?>
                     <label class="sum" style="cursor:pointer">
@@ -694,7 +825,10 @@ require __DIR__ . '/inc/header.php';
                 <div class="sum"><span>Biaya layanan pembayaran</span><b id="fee-view"></b></div>
                 <div class="sum"><span>Total pembayaran</span><b id="total-view"></b></div>
                 <p class="muted" style="font-size:13px;margin:8px 0 16px">Biaya layanan mengikuti metode pembayaran yang dipilih. Invoice hanya akan menampilkan metode tersebut.</p>
-                <button class="btn btn-primary btn-block" type="submit">Buat invoice Xendit</button>
+                <?php if ($hasPendingInvoice): ?>
+                    <p class="muted" style="font-size:13px;margin:-8px 0 16px">Jika Anda memilih metode lain, invoice sebelumnya otomatis dibatalkan dan diganti invoice baru.</p>
+                <?php endif; ?>
+                <button class="btn btn-primary btn-block" type="submit"><?= $hasPendingInvoice ? 'Buat invoice dengan metode ini' : 'Buat invoice Xendit' ?></button>
             </form>
             <script>
             (function () {

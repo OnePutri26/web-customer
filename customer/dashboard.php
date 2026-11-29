@@ -477,7 +477,7 @@ $menuMain = [
     ['speedtest.php',                 'bi-speedometer2',         'Speed Test'],
     ['complaint.php',                 'bi-tools',                'Laporan Gangguan'],
     ['network_status.php',            'bi-globe2',               'Status Jaringan'],
-    ['upgrade.php',                   'bi-arrow-up-circle-fill', 'Upgrade Paket'],
+    ['upgrade.php',                   'bi-box-seam-fill',        'Paket Internet'],
     ['chat.php',                      'bi-chat-dots-fill',       'Bantuan / Live Chat'],
 ];
 
@@ -534,7 +534,7 @@ $quickServices = [
     ['speedtest.php',       'purple', 'bi-speedometer2',         'Speed Test',       'Cek kecepatan internet'],
     ['complaint.php',       'orange', 'bi-tools',                'Lapor Gangguan',   'Laporkan masalah jaringan'],
     ['chat.php',            'green',  'bi-chat-dots-fill',       'Chat CS',          'Hubungi customer service'],
-    ['upgrade.php',         'blue',   'bi-arrow-up-circle-fill', 'Upgrade Paket',    'Lihat paket yang tersedia'],
+    ['upgrade.php',         'blue',   'bi-box-seam-fill',        'Paket Internet',   'Lihat, pilih & upgrade paket'],
     ['service_request.php', 'green',  'bi-plus-circle-fill',     'Layanan Tambahan', 'Ajukan layanan lain'],
 ];
 ?>
@@ -1000,8 +1000,10 @@ $quickServices = [
                             <?php endif; ?>
                         </div>
 
+                        <!-- Tombol Paket Internet (menggantikan tombol Upgrade; posisi & gaya sama).
+                             Membuka halaman paket untuk melihat, memilih, dan upgrade paket. -->
                         <a href="upgrade.php" class="full-outline-button">
-                            <i class="bi bi-arrow-up-circle"></i> Upgrade paket <i class="bi bi-arrow-right"></i>
+                            <i class="bi bi-box-seam"></i> Paket Internet <i class="bi bi-arrow-right"></i>
                         </a>
                     </div>
 
