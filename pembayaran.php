@@ -40,45 +40,49 @@ $debugDetail = static function (Throwable $e) use ($pembayaranDebug): string {
 require_once __DIR__ . '/config/app.php';
 
 /*
- * Perhitungan billing: markup 20%, lalu dibagi 50% Customer / 50% Internal.
+ * Perhitungan billing:
+ *   - Harga paket 100% dibayar Customer.
+ *   - Biaya tambahan (PPN & lainnya) dibagi 50% Customer / 50% Internal.
+ *   - Biaya layanan pembayaran ditambahkan sesuai metode.
  * Jika config/billing_split.php ada di server, file itu yang dipakai.
- * Jika tidak ada, rumus cadangan di bawah ini yang dipakai (hasilnya sama),
- * sehingga halaman tidak error walaupun file tersebut belum di-upload.
+ * Jika tidak ada, rumus cadangan di bawah ini yang dipakai (hasilnya sama).
  */
 $billingSplitFile = __DIR__ . '/config/billing_split.php';
 if (is_file($billingSplitFile)) {
     require_once $billingSplitFile;
 }
 
-if (!defined('BILLING_MARKUP_PERCENT')) {
-    define('BILLING_MARKUP_PERCENT', 20);
-}
-
-if (!defined('BILLING_CUSTOMER_SHARE_PERCENT')) {
-    define('BILLING_CUSTOMER_SHARE_PERCENT', 50);
-}
-
-if (!function_exists('billingPercentOf')) {
-    /**
-     * Persentase dari nominal rupiah, dibulatkan ke rupiah terdekat
-     * (aritmetika bilangan bulat, tanpa galat float).
+if (!defined('BILLING_EXTRA_CHARGES')) {
+    /*
+     * Daftar biaya tambahan: label => persen dari harga paket.
+     * Total contoh di ketentuan = 20%. Jika ingin dirinci, misalnya:
+     *   'PPN 11%'              => 11,
+     *   'Biaya tambahan lain'  => 9,
+     * (jumlah persennya tetap 20 bila mengikuti contoh).
      */
-    function billingPercentOf(int $amount, int $percent): int
-    {
-        return intdiv($amount * $percent + 50, 100);
-    }
+    define('BILLING_EXTRA_CHARGES', [
+        'Biaya tambahan (PPN & lainnya)' => 20,
+    ]);
 }
 
-if (!function_exists('billingSplit')) {
+if (!defined('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT')) {
+    define('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT', 50);
+}
+
+if (!function_exists('billingCharges')) {
     /**
-     * Hitung rincian billing dari harga asli paket / tagihan.
+     * Hitung rincian billing dari harga paket asli.
      *
      * @return array{
-     *   harga_asli:int, markup_persen:int, markup:int, total:int,
-     *   customer_persen:int, customer:int, internal_persen:int, internal:int
+     *   harga_asli:int,
+     *   komponen:array<int,array{label:string,persen:float,nominal:int}>,
+     *   tambahan_persen:float, tambahan:int,
+     *   customer_persen:int, tambahan_customer:int,
+     *   internal_persen:int, tambahan_internal:int,
+     *   subtotal_customer:int, total_biaya:int
      * }
      */
-    function billingSplit($hargaAsli): array
+    function billingCharges($hargaAsli): array
     {
         $base = (int) round((float) $hargaAsli);
 
@@ -86,24 +90,50 @@ if (!function_exists('billingSplit')) {
             $base = 0;
         }
 
-        $markupPercent = (int) BILLING_MARKUP_PERCENT;
-        $customerPercent = (int) BILLING_CUSTOMER_SHARE_PERCENT;
+        $komponen = [];
+        $tambahan = 0;
+        $tambahanPersen = 0.0;
 
-        $markup = billingPercentOf($base, $markupPercent);
-        $total = $base + $markup;
-        $customer = billingPercentOf($total, $customerPercent);
-        $internal = $total - $customer;
+        foreach ((array) BILLING_EXTRA_CHARGES as $label => $persen) {
+            $persen = (float) $persen;
+            $nominal = (int) round($base * $persen / 100);
+
+            $komponen[] = [
+                'label'   => (string) $label,
+                'persen'  => $persen,
+                'nominal' => $nominal,
+            ];
+
+            $tambahan += $nominal;
+            $tambahanPersen += $persen;
+        }
+
+        $customerPercent = (int) BILLING_EXTRA_CUSTOMER_SHARE_PERCENT;
+        $customerPart = (int) round($tambahan * $customerPercent / 100);
+        $internalPart = $tambahan - $customerPart;
 
         return [
-            'harga_asli'      => $base,
-            'markup_persen'   => $markupPercent,
-            'markup'          => $markup,
-            'total'           => $total,
-            'customer_persen' => $customerPercent,
-            'customer'        => $customer,
-            'internal_persen' => 100 - $customerPercent,
-            'internal'        => $internal,
+            'harga_asli'        => $base,
+            'komponen'          => $komponen,
+            'tambahan_persen'   => $tambahanPersen,
+            'tambahan'          => $tambahan,
+            'customer_persen'   => $customerPercent,
+            'tambahan_customer' => $customerPart,
+            'internal_persen'   => 100 - $customerPercent,
+            'tambahan_internal' => $internalPart,
+            'subtotal_customer' => $base + $customerPart,
+            'total_biaya'       => $base + $tambahan,
         ];
+    }
+}
+
+if (!function_exists('billingPercentLabel')) {
+    /** Format persen: 20 -> "20", 1.5 -> "1,5". */
+    function billingPercentLabel($persen): string
+    {
+        $persen = (float) $persen;
+
+        return rtrim(rtrim(number_format($persen, 2, ',', ''), '0'), ',');
     }
 }
 
@@ -183,7 +213,12 @@ $requiredCols = [
 ];
 
 /*
- * Kolom OPSIONAL untuk menyimpan rincian pembagian billing.
+ * Kolom OPSIONAL untuk menyimpan rincian billing:
+ *   harga_asli      = harga paket (100% Customer)
+ *   markup          = total biaya tambahan (PPN & lainnya)
+ *   total_markup    = harga paket + total biaya tambahan
+ *   bagian_customer = biaya tambahan yang ditanggung Customer (50%)
+ *   bagian_internal = biaya tambahan yang ditanggung Internal (50%)
  * Jika kolom ada, rincian ikut disimpan. Jika belum ada, pembayaran tetap
  * berjalan normal (tidak menimbulkan error). SQL untuk menambahkannya:
  *
@@ -298,7 +333,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     throw new RuntimeException('Invoice Xendit untuk tagihan ini sedang diproses.');
                 }
 
-                $amount = (float) $tagihan['jumlah'];   // harga asli tagihan (sebelum markup, tanpa biaya layanan)
+                $amount = (float) $tagihan['jumlah'];   // harga paket asli (tanpa biaya tambahan & biaya layanan)
                 if (
                     !is_finite($amount)
                     || $amount <= 0
@@ -308,18 +343,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     throw new RuntimeException('Nominal tagihan tidak valid.');
                 }
 
-                // Markup 20% dari harga asli, lalu total setelah markup dibagi
-                // 50% Customer / 50% Internal. Yang ditagihkan ke pelanggan
-                // lewat Xendit adalah bagian Customer.
-                $split = billingSplit($amount);
-                $customerAmount = (int) $split['customer'];
+                // Harga paket 100% Customer + 50% biaya tambahan (PPN & lainnya).
+                // 50% biaya tambahan lainnya ditanggung Internal dan TIDAK ditagihkan.
+                $split = billingCharges($amount);
+                $customerAmount = (int) $split['subtotal_customer'];
 
                 if ($customerAmount <= 0) {
-                    throw new RuntimeException('Nominal bagian customer tidak valid.');
+                    throw new RuntimeException('Nominal subtotal customer tidak valid.');
                 }
 
                 // Biaya layanan dihitung dari metode pembayaran yang dipilih
-                // (berdasarkan bagian Customer yang dibayar):
+                // (berdasarkan subtotal Customer):
                 // persen untuk 7 metode tertentu, flat Rp 5.000 untuk metode lainnya.
                 // Aturannya ada di xenditFeeOptions() pada config/xendit.php.
                 $fee = xenditCustomerFee($customerAmount, $feeOption);
@@ -330,7 +364,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 $method = 'Xendit ' . $feeOption['label'];
                 $pending = 'PENDING';
 
-                // jumlah = bagian customer + biaya layanan; biaya_layanan disimpan terpisah untuk pembukuan
+                // jumlah = subtotal customer + biaya layanan; biaya_layanan disimpan terpisah untuk pembukuan
                 if ($hasFeeCol) {
                     $stmt = $conn->prepare(
                         "INSERT INTO pembayaran
@@ -378,10 +412,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 if ($availableSplitCols) {
                     $splitValues = [
                         'harga_asli'      => (float) $split['harga_asli'],
-                        'markup'          => (float) $split['markup'],
-                        'total_markup'    => (float) $split['total'],
-                        'bagian_customer' => (float) $split['customer'],
-                        'bagian_internal' => (float) $split['internal'],
+                        'markup'          => (float) $split['tambahan'],
+                        'total_markup'    => (float) $split['total_biaya'],
+                        'bagian_customer' => (float) $split['tambahan_customer'],
+                        'bagian_internal' => (float) $split['tambahan_internal'],
                     ];
 
                     $setParts = [];
@@ -405,20 +439,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     'external_id' => $externalId,
                     'amount' => (int) round($total),
                     'currency' => 'IDR',
-                    'description' => 'Pembayaran tagihan ' . (string) $tagihan['nomor_tagihan']
-                        . ' (Bagian Customer ' . (int) $split['customer_persen'] . '%)',
+                    'description' => 'Pembayaran tagihan ' . (string) $tagihan['nomor_tagihan'],
                     'invoice_duration' => 259200,
                     // Kunci invoice ke metode yang dipilih agar fee sesuai dengan metode yang dipakai.
                     'payment_methods' => $feeOption['channels'],
                     'success_redirect_url' => $baseUrl . '/hasil_pembayaran.php?id=' . $paymentId,
                     'failure_redirect_url' => $baseUrl . '/hasil_pembayaran.php?id=' . $paymentId,
                     'items' => [[
-                        'name' => 'Tagihan ' . (string) $tagihan['nomor_tagihan']
-                            . ' - Bagian Customer ' . (int) $split['customer_persen'] . '%',
+                        'name' => 'Paket internet - tagihan ' . (string) $tagihan['nomor_tagihan'],
                         'quantity' => 1,
-                        'price' => $customerAmount,
+                        'price' => (int) $split['harga_asli'],
                     ]],
                 ];
+                if ((int) $split['tambahan_customer'] > 0) {
+                    $invoicePayload['items'][] = [
+                        'name' => 'Biaya tambahan (PPN & lainnya) - bagian Customer '
+                            . (int) $split['customer_persen'] . '%',
+                        'quantity' => 1,
+                        'price' => (int) $split['tambahan_customer'],
+                    ];
+                }
                 if ($fee > 0) {
                     $invoicePayload['fees'] = [[
                         'type' => 'Biaya Layanan',
@@ -554,11 +594,11 @@ $hasPendingInvoice = $payment
 // Rincian yang ditampilkan ke pelanggan.
 // Jika sudah ada invoice pending, pakai angka yang tersimpan di invoice tersebut.
 // Jika belum, biaya layanan dihitung di sisi browser sesuai metode yang dipilih.
-$tagihanTampil = $tagihan ? (float) $tagihan['jumlah'] : 0.0;   // harga asli
+$tagihanTampil = $tagihan ? (float) $tagihan['jumlah'] : 0.0;   // harga paket asli
 
-// Rincian markup + pembagian Customer / Internal (otomatis per nominal tagihan).
-$splitTampil = billingSplit($tagihanTampil);
-$customerTampil = (float) $splitTampil['customer'];               // yang dibayar pelanggan
+// Rincian harga paket + biaya tambahan (dibagi Customer / Internal), otomatis per tagihan.
+$splitTampil = billingCharges($tagihanTampil);
+$customerTampil = (float) $splitTampil['subtotal_customer'];      // subtotal yang dibayar pelanggan
 
 $feeOptions = [];
 if ($xenditLoadError === '') {
@@ -611,12 +651,19 @@ require __DIR__ . '/inc/header.php';
     <?php endif; ?>
     <?php if ($tagihan): ?>
         <div class="sum"><span>No. tagihan</span><b><?= e($tagihan['nomor_tagihan']) ?></b></div>
-        <div class="sum"><span>Harga asli</span><b><?= rupiah($splitTampil['harga_asli']) ?></b></div>
-        <div class="sum"><span>Markup <?= (int) $splitTampil['markup_persen'] ?>%</span><b><?= rupiah($splitTampil['markup']) ?></b></div>
-        <div class="sum"><span>Total setelah markup</span><b><?= rupiah($splitTampil['total']) ?></b></div>
-        <div class="sum"><span>Bagian Customer (<?= (int) $splitTampil['customer_persen'] ?>%)</span><b><?= rupiah($splitTampil['customer']) ?></b></div>
-        <div class="sum"><span>Bagian Internal (<?= (int) $splitTampil['internal_persen'] ?>%)</span><b><?= rupiah($splitTampil['internal']) ?></b></div>
-        <p class="muted" style="font-size:13px;margin:6px 0 10px">Yang Anda bayar adalah Bagian Customer. Bagian Internal ditanggung oleh pihak internal.</p>
+
+        <p style="margin:14px 0 4px"><b>Rincian biaya</b></p>
+        <div class="sum"><span>Harga paket (100% Customer)</span><b><?= rupiah($splitTampil['harga_asli']) ?></b></div>
+        <?php foreach ($splitTampil['komponen'] as $komp): ?>
+            <div class="sum"><span><?= e($komp['label']) ?> <?= e(billingPercentLabel($komp['persen'])) ?>%</span><b><?= rupiah($komp['nominal']) ?></b></div>
+        <?php endforeach; ?>
+        <?php if (count($splitTampil['komponen']) > 1): ?>
+            <div class="sum"><span>Total biaya tambahan</span><b><?= rupiah($splitTampil['tambahan']) ?></b></div>
+        <?php endif; ?>
+        <div class="sum"><span>Biaya tambahan ditanggung Customer (<?= (int) $splitTampil['customer_persen'] ?>%)</span><b><?= rupiah($splitTampil['tambahan_customer']) ?></b></div>
+        <div class="sum"><span>Biaya tambahan ditanggung Internal (<?= (int) $splitTampil['internal_persen'] ?>%)</span><b><?= rupiah($splitTampil['tambahan_internal']) ?></b></div>
+        <div class="sum"><span><b>Subtotal Customer</b></span><b><?= rupiah($splitTampil['subtotal_customer']) ?></b></div>
+        <p class="muted" style="font-size:13px;margin:6px 0 10px">Harga paket dibayar penuh oleh Customer. Biaya tambahan dibagi <?= (int) $splitTampil['customer_persen'] ?>:<?= (int) $splitTampil['internal_persen'] ?>; bagian Internal tidak ditagihkan kepada Anda.</p>
 
         <?php if ($hasPendingInvoice): ?>
             <?php if ($feeTampil > 0): ?>
@@ -651,7 +698,7 @@ require __DIR__ . '/inc/header.php';
             </form>
             <script>
             (function () {
-                var bill = <?= (int) round($customerTampil) ?>; // bagian customer
+                var bill = <?= (int) round($customerTampil) ?>; // subtotal customer
                 var fmt = function (n) { return 'Rp ' + n.toLocaleString('id-ID'); };
                 function update() {
                     var r = document.querySelector('input[name="metode"]:checked');

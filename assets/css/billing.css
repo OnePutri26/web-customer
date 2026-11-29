@@ -261,8 +261,25 @@
     border-top: 1px dashed rgba(255, 255, 255, .25);
 }
 
+.bill-split .bill-split-customer {
+    margin-top: 4px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, .25);
+}
+
+.bill-split .bill-split-customer dt {
+    color: #fff;
+    font-weight: 800;
+}
+
 .bill-split .bill-split-customer dd {
     font-size: 14px;
+}
+
+.bill-split dd small {
+    color: rgba(255, 255, 255, .6);
+    font-size: 9px;
+    font-weight: 600;
 }
 
 .bill-split .bill-split-internal dt,

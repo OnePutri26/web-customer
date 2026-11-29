@@ -9,45 +9,48 @@ requireLogin();
 require_once "../config/database.php";
 
 /*
- * Perhitungan billing: markup 20%, lalu dibagi 50% Customer / 50% Internal.
+ * Perhitungan billing:
+ *   - Harga paket 100% dibayar Customer.
+ *   - Biaya tambahan (PPN & lainnya) dibagi 50% Customer / 50% Internal.
  * Jika config/billing_split.php ada di server, file itu yang dipakai.
- * Jika tidak ada, rumus cadangan di bawah ini yang dipakai (hasilnya sama),
- * sehingga halaman tidak error walaupun file tersebut belum di-upload.
+ * Jika tidak ada, rumus cadangan di bawah ini yang dipakai (hasilnya sama).
  */
 $billingSplitFile = __DIR__ . '/../config/billing_split.php';
 if (is_file($billingSplitFile)) {
     require_once $billingSplitFile;
 }
 
-if (!defined('BILLING_MARKUP_PERCENT')) {
-    define('BILLING_MARKUP_PERCENT', 20);
-}
-
-if (!defined('BILLING_CUSTOMER_SHARE_PERCENT')) {
-    define('BILLING_CUSTOMER_SHARE_PERCENT', 50);
-}
-
-if (!function_exists('billingPercentOf')) {
-    /**
-     * Persentase dari nominal rupiah, dibulatkan ke rupiah terdekat
-     * (aritmetika bilangan bulat, tanpa galat float).
+if (!defined('BILLING_EXTRA_CHARGES')) {
+    /*
+     * Daftar biaya tambahan: label => persen dari harga paket.
+     * Total contoh di ketentuan = 20%. Jika ingin dirinci, misalnya:
+     *   'PPN 11%'              => 11,
+     *   'Biaya tambahan lain'  => 9,
+     * (jumlah persennya tetap 20 bila mengikuti contoh).
      */
-    function billingPercentOf(int $amount, int $percent): int
-    {
-        return intdiv($amount * $percent + 50, 100);
-    }
+    define('BILLING_EXTRA_CHARGES', [
+        'Biaya tambahan (PPN & lainnya)' => 20,
+    ]);
 }
 
-if (!function_exists('billingSplit')) {
+if (!defined('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT')) {
+    define('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT', 50);
+}
+
+if (!function_exists('billingCharges')) {
     /**
-     * Hitung rincian billing dari harga asli paket / tagihan.
+     * Hitung rincian billing dari harga paket asli.
      *
      * @return array{
-     *   harga_asli:int, markup_persen:int, markup:int, total:int,
-     *   customer_persen:int, customer:int, internal_persen:int, internal:int
+     *   harga_asli:int,
+     *   komponen:array<int,array{label:string,persen:float,nominal:int}>,
+     *   tambahan_persen:float, tambahan:int,
+     *   customer_persen:int, tambahan_customer:int,
+     *   internal_persen:int, tambahan_internal:int,
+     *   subtotal_customer:int, total_biaya:int
      * }
      */
-    function billingSplit($hargaAsli): array
+    function billingCharges($hargaAsli): array
     {
         $base = (int) round((float) $hargaAsli);
 
@@ -55,24 +58,50 @@ if (!function_exists('billingSplit')) {
             $base = 0;
         }
 
-        $markupPercent = (int) BILLING_MARKUP_PERCENT;
-        $customerPercent = (int) BILLING_CUSTOMER_SHARE_PERCENT;
+        $komponen = [];
+        $tambahan = 0;
+        $tambahanPersen = 0.0;
 
-        $markup = billingPercentOf($base, $markupPercent);
-        $total = $base + $markup;
-        $customer = billingPercentOf($total, $customerPercent);
-        $internal = $total - $customer;
+        foreach ((array) BILLING_EXTRA_CHARGES as $label => $persen) {
+            $persen = (float) $persen;
+            $nominal = (int) round($base * $persen / 100);
+
+            $komponen[] = [
+                'label'   => (string) $label,
+                'persen'  => $persen,
+                'nominal' => $nominal,
+            ];
+
+            $tambahan += $nominal;
+            $tambahanPersen += $persen;
+        }
+
+        $customerPercent = (int) BILLING_EXTRA_CUSTOMER_SHARE_PERCENT;
+        $customerPart = (int) round($tambahan * $customerPercent / 100);
+        $internalPart = $tambahan - $customerPart;
 
         return [
-            'harga_asli'      => $base,
-            'markup_persen'   => $markupPercent,
-            'markup'          => $markup,
-            'total'           => $total,
-            'customer_persen' => $customerPercent,
-            'customer'        => $customer,
-            'internal_persen' => 100 - $customerPercent,
-            'internal'        => $internal,
+            'harga_asli'        => $base,
+            'komponen'          => $komponen,
+            'tambahan_persen'   => $tambahanPersen,
+            'tambahan'          => $tambahan,
+            'customer_persen'   => $customerPercent,
+            'tambahan_customer' => $customerPart,
+            'internal_persen'   => 100 - $customerPercent,
+            'tambahan_internal' => $internalPart,
+            'subtotal_customer' => $base + $customerPart,
+            'total_biaya'       => $base + $tambahan,
         ];
+    }
+}
+
+if (!function_exists('billingPercentLabel')) {
+    /** Format persen: 20 -> "20", 1.5 -> "1,5". */
+    function billingPercentLabel($persen): string
+    {
+        $persen = (float) $persen;
+
+        return rtrim(rtrim(number_format($persen, 2, ',', ''), '0'), ',');
     }
 }
 
@@ -381,7 +410,7 @@ $tagihan = null;
 $tagihanTableAvailable = false;
 
 $jumlahTagihan = 0;
-$billSplit = billingSplit(0);
+$billSplit = billingCharges(0);
 $jatuhTempo = null;
 $periodeTagihan = '-';
 $nomorTagihan = '-';
@@ -514,8 +543,8 @@ if (isset($customer['harga_paket']) && is_numeric($customer['harga_paket'])) {
     $paketHarga = (float) $customer['harga_paket'];
 }
 
-/* Rincian pembagian untuk harga paket bulanan. */
-$paketSplit = billingSplit($paketHarga);
+/* Rincian biaya untuk harga paket bulanan. */
+$paketSplit = billingCharges($paketHarga);
 
 
 /*
@@ -569,8 +598,8 @@ if (
                 ?? $tagihan['amount']
                 ?? 0;
 
-            // Harga asli -> markup 20% -> bagian Customer & Internal (50/50).
-            $billSplit = billingSplit($jumlahTagihan);
+            // Harga paket 100% Customer + biaya tambahan dibagi Customer / Internal (50/50).
+            $billSplit = billingCharges($jumlahTagihan);
 
             $jatuhTempo = $tagihan['jatuh_tempo']
                 ?? $tagihan['tanggal_jatuh_tempo']
@@ -795,7 +824,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
     <link rel="stylesheet" href="assets/css/dashboard.css">
 
     <!-- Billing CSS (khusus halaman ini) -->
-    <link rel="stylesheet" href="assets/css/billing.css?v=8">
+    <link rel="stylesheet" href="assets/css/billing.css?v=9">
 
     <link rel="stylesheet" href="assets/css/portal-unified.css">
     <script defer src="assets/js/portal-ui.js"></script>
@@ -1056,7 +1085,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                     </div>
                     <div class="stat-value">
                         <?php if ($tagihan): ?>
-                            <?= e(rupiah($billSplit['customer'])); ?>
+                            <?= e(rupiah($billSplit['subtotal_customer'])); ?>
                         <?php else: ?>
                             <?= $tagihanTableAvailable ? 'Rp 0' : '—'; ?>
                         <?php endif; ?>
@@ -1129,9 +1158,10 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
                         <?php if ($tagihan): ?>
 
-                            <div class="bill-invoice-amount"><?= e(rupiah($billSplit['customer'])); ?></div>
+                            <div class="bill-invoice-amount"><?= e(rupiah($billSplit['subtotal_customer'])); ?></div>
                             <p class="bill-invoice-note">
-                                Bagian Customer (<?= (int) $billSplit['customer_persen']; ?>%) dari total setelah markup.
+                                Subtotal Customer: harga paket penuh + <?= (int) $billSplit['customer_persen']; ?>% biaya tambahan.
+                                Biaya layanan pembayaran ditambahkan sesuai metode saat membayar.
                             </p>
 
                             <?php if ($dueNote): ?>
@@ -1157,27 +1187,35 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
                             </div>
 
-                            <!-- RINCIAN PEMBAGIAN BILLING -->
+                            <!-- RINCIAN BIAYA BILLING -->
                             <dl class="bill-split">
                                 <div>
-                                    <dt>Harga asli</dt>
+                                    <dt>Harga paket (100% Customer)</dt>
                                     <dd><?= e(rupiah($billSplit['harga_asli'])); ?></dd>
                                 </div>
-                                <div>
-                                    <dt>Markup <?= (int) $billSplit['markup_persen']; ?>%</dt>
-                                    <dd>+ <?= e(rupiah($billSplit['markup'])); ?></dd>
-                                </div>
+                                <?php foreach ($billSplit['komponen'] as $komp): ?>
+                                    <div>
+                                        <dt><?= e($komp['label']); ?> <?= e(billingPercentLabel($komp['persen'])); ?>%</dt>
+                                        <dd><?= e(rupiah($komp['nominal'])); ?></dd>
+                                    </div>
+                                <?php endforeach; ?>
+                                <?php if (count($billSplit['komponen']) > 1): ?>
+                                    <div>
+                                        <dt>Total biaya tambahan</dt>
+                                        <dd><?= e(rupiah($billSplit['tambahan'])); ?></dd>
+                                    </div>
+                                <?php endif; ?>
                                 <div class="bill-split-total">
-                                    <dt>Total setelah markup</dt>
-                                    <dd><?= e(rupiah($billSplit['total'])); ?></dd>
-                                </div>
-                                <div class="bill-split-customer">
-                                    <dt>Bagian Customer (<?= (int) $billSplit['customer_persen']; ?>%)</dt>
-                                    <dd><?= e(rupiah($billSplit['customer'])); ?></dd>
+                                    <dt>Ditanggung Customer (<?= (int) $billSplit['customer_persen']; ?>%)</dt>
+                                    <dd>+ <?= e(rupiah($billSplit['tambahan_customer'])); ?></dd>
                                 </div>
                                 <div class="bill-split-internal">
-                                    <dt>Bagian Internal (<?= (int) $billSplit['internal_persen']; ?>%)</dt>
-                                    <dd><?= e(rupiah($billSplit['internal'])); ?></dd>
+                                    <dt>Ditanggung Internal (<?= (int) $billSplit['internal_persen']; ?>%)</dt>
+                                    <dd><?= e(rupiah($billSplit['tambahan_internal'])); ?> <small>(tidak ditagihkan)</small></dd>
+                                </div>
+                                <div class="bill-split-customer">
+                                    <dt>Subtotal Customer</dt>
+                                    <dd><?= e(rupiah($billSplit['subtotal_customer'])); ?></dd>
                                 </div>
                             </dl>
 
@@ -1274,18 +1312,23 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
                             <?php if ($paketHarga > 0): ?>
                                 <div>
-                                    <dt>Total paket + markup <?= (int) $paketSplit['markup_persen']; ?>%</dt>
-                                    <dd><?= e(rupiah($paketSplit['total'])); ?></dd>
+                                    <dt>Biaya tambahan <?= e(billingPercentLabel($paketSplit['tambahan_persen'])); ?>%</dt>
+                                    <dd><?= e(rupiah($paketSplit['tambahan'])); ?> / bulan</dd>
                                 </div>
 
                                 <div>
-                                    <dt>Bagian Customer (<?= (int) $paketSplit['customer_persen']; ?>%)</dt>
-                                    <dd><?= e(rupiah($paketSplit['customer'])); ?> / bulan</dd>
+                                    <dt>Ditanggung Customer (<?= (int) $paketSplit['customer_persen']; ?>%)</dt>
+                                    <dd><?= e(rupiah($paketSplit['tambahan_customer'])); ?> / bulan</dd>
                                 </div>
 
                                 <div>
-                                    <dt>Bagian Internal (<?= (int) $paketSplit['internal_persen']; ?>%)</dt>
-                                    <dd><?= e(rupiah($paketSplit['internal'])); ?> / bulan</dd>
+                                    <dt>Ditanggung Internal (<?= (int) $paketSplit['internal_persen']; ?>%)</dt>
+                                    <dd><?= e(rupiah($paketSplit['tambahan_internal'])); ?> / bulan</dd>
+                                </div>
+
+                                <div>
+                                    <dt>Subtotal Customer</dt>
+                                    <dd><?= e(rupiah($paketSplit['subtotal_customer'])); ?> / bulan</dd>
                                 </div>
                             <?php endif; ?>
 
