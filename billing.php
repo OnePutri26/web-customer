@@ -8,8 +8,73 @@ requireLogin();
 
 require_once "../config/database.php";
 
-/* Perhitungan billing: markup 20%, lalu dibagi 50% Customer / 50% Internal. */
-require_once "../config/billing_split.php";
+/*
+ * Perhitungan billing: markup 20%, lalu dibagi 50% Customer / 50% Internal.
+ * Jika config/billing_split.php ada di server, file itu yang dipakai.
+ * Jika tidak ada, rumus cadangan di bawah ini yang dipakai (hasilnya sama),
+ * sehingga halaman tidak error walaupun file tersebut belum di-upload.
+ */
+$billingSplitFile = __DIR__ . '/../config/billing_split.php';
+if (is_file($billingSplitFile)) {
+    require_once $billingSplitFile;
+}
+
+if (!defined('BILLING_MARKUP_PERCENT')) {
+    define('BILLING_MARKUP_PERCENT', 20);
+}
+
+if (!defined('BILLING_CUSTOMER_SHARE_PERCENT')) {
+    define('BILLING_CUSTOMER_SHARE_PERCENT', 50);
+}
+
+if (!function_exists('billingPercentOf')) {
+    /**
+     * Persentase dari nominal rupiah, dibulatkan ke rupiah terdekat
+     * (aritmetika bilangan bulat, tanpa galat float).
+     */
+    function billingPercentOf(int $amount, int $percent): int
+    {
+        return intdiv($amount * $percent + 50, 100);
+    }
+}
+
+if (!function_exists('billingSplit')) {
+    /**
+     * Hitung rincian billing dari harga asli paket / tagihan.
+     *
+     * @return array{
+     *   harga_asli:int, markup_persen:int, markup:int, total:int,
+     *   customer_persen:int, customer:int, internal_persen:int, internal:int
+     * }
+     */
+    function billingSplit($hargaAsli): array
+    {
+        $base = (int) round((float) $hargaAsli);
+
+        if ($base < 0) {
+            $base = 0;
+        }
+
+        $markupPercent = (int) BILLING_MARKUP_PERCENT;
+        $customerPercent = (int) BILLING_CUSTOMER_SHARE_PERCENT;
+
+        $markup = billingPercentOf($base, $markupPercent);
+        $total = $base + $markup;
+        $customer = billingPercentOf($total, $customerPercent);
+        $internal = $total - $customer;
+
+        return [
+            'harga_asli'      => $base,
+            'markup_persen'   => $markupPercent,
+            'markup'          => $markup,
+            'total'           => $total,
+            'customer_persen' => $customerPercent,
+            'customer'        => $customer,
+            'internal_persen' => 100 - $customerPercent,
+            'internal'        => $internal,
+        ];
+    }
+}
 
 requireRole('customer');
 
