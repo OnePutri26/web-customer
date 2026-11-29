@@ -172,7 +172,6 @@ $requiredCols = [
     'id_customer',
     'nomor_pembayaran',
     'jumlah',
-    'biaya_layanan',
     'metode_pembayaran',
     'status',
     'transaction_status',
@@ -195,6 +194,16 @@ $requiredCols = [
  *     ADD COLUMN bagian_customer DECIMAL(15,2) NULL DEFAULT NULL,
  *     ADD COLUMN bagian_internal DECIMAL(15,2) NULL DEFAULT NULL;
  */
+/*
+ * Kolom biaya_layanan juga OPSIONAL. Jika belum ada, biaya layanan tetap
+ * ikut ditagihkan (sudah termasuk di kolom jumlah), hanya tidak disimpan
+ * terpisah. SQL untuk menambahkannya:
+ *
+ *   ALTER TABLE pembayaran
+ *     ADD COLUMN biaya_layanan DECIMAL(15,2) NOT NULL DEFAULT 0 AFTER jumlah;
+ */
+$hasFeeCol = in_array('biaya_layanan', $pembayaranCols, true);
+
 $splitCols = ['harga_asli', 'markup', 'total_markup', 'bagian_customer', 'bagian_internal'];
 $availableSplitCols = $pembayaranCols
     ? array_values(array_intersect($splitCols, $pembayaranCols))
@@ -322,24 +331,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 $pending = 'PENDING';
 
                 // jumlah = bagian customer + biaya layanan; biaya_layanan disimpan terpisah untuk pembukuan
-                $stmt = $conn->prepare(
-                    "INSERT INTO pembayaran
-                        (id_tagihan, id_customer, nomor_pembayaran, jumlah, biaya_layanan,
-                         metode_pembayaran, status, transaction_status,
-                         payment_provider, payment_gateway, xendit_external_id)
-                     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'xendit', 'xendit', ?)"
-                );
-                $stmt->bind_param(
-                    'iisddsss',
-                    $tagihanId,
-                    $customerId,
-                    $paymentNumber,
-                    $total,
-                    $fee,
-                    $method,
-                    $pending,
-                    $externalId
-                );
+                if ($hasFeeCol) {
+                    $stmt = $conn->prepare(
+                        "INSERT INTO pembayaran
+                            (id_tagihan, id_customer, nomor_pembayaran, jumlah, biaya_layanan,
+                             metode_pembayaran, status, transaction_status,
+                             payment_provider, payment_gateway, xendit_external_id)
+                         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'xendit', 'xendit', ?)"
+                    );
+                    $stmt->bind_param(
+                        'iisddsss',
+                        $tagihanId,
+                        $customerId,
+                        $paymentNumber,
+                        $total,
+                        $fee,
+                        $method,
+                        $pending,
+                        $externalId
+                    );
+                } else {
+                    // Tanpa kolom biaya_layanan: biaya tetap termasuk di jumlah.
+                    $stmt = $conn->prepare(
+                        "INSERT INTO pembayaran
+                            (id_tagihan, id_customer, nomor_pembayaran, jumlah,
+                             metode_pembayaran, status, transaction_status,
+                             payment_provider, payment_gateway, xendit_external_id)
+                         VALUES (?, ?, ?, ?, ?, 'pending', ?, 'xendit', 'xendit', ?)"
+                    );
+                    $stmt->bind_param(
+                        'iisdsss',
+                        $tagihanId,
+                        $customerId,
+                        $paymentNumber,
+                        $total,
+                        $method,
+                        $pending,
+                        $externalId
+                    );
+                }
                 $stmt->execute();
                 $paymentId = (int) $conn->insert_id;
                 $stmt->close();
@@ -546,8 +576,14 @@ if ($xenditLoadError === '') {
 }
 
 if ($hasPendingInvoice) {
-    $feeTampil = (float) ($payment['biaya_layanan'] ?? 0);
-    $totalTampil = (float) ($payment['jumlah'] ?? ($customerTampil + $feeTampil));
+    if (isset($payment['biaya_layanan'])) {
+        $feeTampil = (float) $payment['biaya_layanan'];
+        $totalTampil = (float) ($payment['jumlah'] ?? ($customerTampil + $feeTampil));
+    } else {
+        // Kolom biaya_layanan belum ada: biaya = jumlah tersimpan - bagian customer.
+        $totalTampil = (float) ($payment['jumlah'] ?? $customerTampil);
+        $feeTampil = max(0.0, $totalTampil - $customerTampil);
+    }
 } else {
     $feeTampil = 0.0;
     $totalTampil = $customerTampil;
