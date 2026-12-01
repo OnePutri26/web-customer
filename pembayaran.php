@@ -39,13 +39,26 @@ $debugDetail = static function (Throwable $e) use ($pembayaranDebug): string {
 
 require_once __DIR__ . '/config/app.php';
 
+/* ==================================================================
+   ATURAN TAGIHAN KE CUSTOMER
+   ------------------------------------------------------------------
+   Total pembayaran = Harga paket (dari paket_wifi) + Biaya Admin + VAT.
+   Biaya Admin + VAT = Harga paket x persen metode (tarif gabungan,
+   VAT TIDAK ditambahkan lagi).
+
+   Pembagian biaya tambahan Customer/Internal (billingCharges) tetap
+   dihitung dan disimpan ke kolom pembukuan seperti sebelumnya, tetapi
+   TIDAK ditagihkan ke Customer (sesuai rumus total di atas).
+   Jika bagian Customer dari biaya tambahan ingin ikut ditagihkan lagi,
+   ubah konstanta di bawah menjadi true.
+   ================================================================== */
+if (!defined('PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN')) {
+    define('PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN', false);
+}
+
 /*
- * Perhitungan billing:
- *   - Harga paket 100% dibayar Customer.
- *   - Biaya tambahan (PPN & lainnya) dibagi 50% Customer / 50% Internal.
- *   - Biaya layanan pembayaran = HARGA PAKET (paket_wifi.harga) x persen metode.
+ * Pembagian biaya tambahan (PPN & lainnya) 50% Customer / 50% Internal.
  * Jika config/billing_split.php ada di server, file itu yang dipakai.
- * Jika tidak ada, rumus cadangan di bawah ini yang dipakai (hasilnya sama).
  */
 $billingSplitFile = __DIR__ . '/config/billing_split.php';
 if (is_file($billingSplitFile)) {
@@ -53,12 +66,6 @@ if (is_file($billingSplitFile)) {
 }
 
 if (!defined('BILLING_EXTRA_CHARGES')) {
-    /*
-     * Daftar biaya tambahan: label => persen dari harga paket.
-     * Total contoh di ketentuan = 20%. Jika ingin dirinci, misalnya:
-     *   'PPN 11%'              => 11,
-     *   'Biaya tambahan lain'  => 9,
-     */
     define('BILLING_EXTRA_CHARGES', [
         'Biaya tambahan (PPN & lainnya)' => 20,
     ]);
@@ -69,9 +76,7 @@ if (!defined('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT')) {
 }
 
 if (!function_exists('billingCharges')) {
-    /**
-     * Hitung rincian billing dari harga paket asli.
-     */
+    /** Hitung rincian pembagian biaya tambahan dari harga paket asli. */
     function billingCharges($hargaAsli): array
     {
         $base = (int) round((float) $hargaAsli);
@@ -116,58 +121,49 @@ if (!function_exists('billingCharges')) {
     }
 }
 
-if (!function_exists('billingPercentLabel')) {
-    /** Format persen: 20 -> "20", 1.5 -> "1,5", 2.055 -> "2,055". */
-    function billingPercentLabel($persen): string
-    {
-        $persen = (float) $persen;
-
-        return rtrim(rtrim(number_format($persen, 3, ',', ''), '0'), ',');
-    }
-}
-
 /* ==================================================================
-   DAFTAR METODE PEMBAYARAN & PERSEN BIAYA LAYANAN
+   DAFTAR METODE PEMBAYARAN & PERSEN BIAYA ADMIN + VAT
    ------------------------------------------------------------------
-   Biaya layanan = harga paket (paket_wifi.harga) x persen, dibulatkan ke atas.
+   'persen'   = tarif gabungan Biaya Admin + VAT (tidak ditampilkan ke Customer).
    'channels' = kode metode di Xendit Invoice API. Kode harus sama dengan
-   yang aktif di Dashboard Xendit Anda. Metode yang BELUM diaktifkan di
-   Xendit sebaiknya dihapus / diberi komentar agar invoice tidak gagal.
+                yang aktif di Dashboard Xendit. Metode yang BELUM aktif di
+                Xendit sebaiknya dihapus / diberi komentar.
+   Urutan di sini = urutan di dropdown. Metode pertama jadi default.
    ================================================================== */
 function pembayaranMetodeGroups(): array
 {
     return [
-        'ewallet' => [
-            'label' => 'E-Wallet',
+        'qr' => [
+            'label' => 'Pembayaran QR',
             'items' => [
-                'shopeepay' => ['label' => 'ShopeePay', 'persen' => 3.35, 'channels' => ['SHOPEEPAY']],
-                'dana'      => ['label' => 'DANA',      'persen' => 3.02, 'channels' => ['DANA']],
-                'ovo'       => ['label' => 'OVO',       'persen' => 4.38, 'channels' => ['OVO']],
-                'linkaja'   => ['label' => 'LinkAja',   'persen' => 4.38, 'channels' => ['LINKAJA']],
-                'gopay'     => ['label' => 'GoPay',     'persen' => 4.38, 'channels' => ['GOPAY']],
+                'qris' => ['label' => 'QRIS', 'persen' => 2.055, 'channels' => ['QRIS']],
             ],
         ],
         'va' => [
             'label' => 'Virtual Account',
             'items' => [
-                'va_mandiri'  => ['label' => 'VA Mandiri',           'persen' => 1.97, 'channels' => ['MANDIRI']],
-                'va_bri'      => ['label' => 'VA BRI',               'persen' => 3.36, 'channels' => ['BRI']],
-                'va_bca'      => ['label' => 'VA BCA',               'persen' => 3.60, 'channels' => ['BCA']],
-                'va_bjb'      => ['label' => 'VA BJB',               'persen' => 4.38, 'channels' => ['BJB']],
-                'va_bnc'      => ['label' => 'VA BNC',               'persen' => 4.38, 'channels' => ['BNC']],
-                'va_bni'      => ['label' => 'VA BNI',               'persen' => 4.38, 'channels' => ['BNI']],
-                'va_bsi'      => ['label' => 'VA BSI',               'persen' => 4.38, 'channels' => ['BSI']],
-                'va_cimb'     => ['label' => 'VA CIMB Niaga',        'persen' => 4.38, 'channels' => ['CIMB']],
-                'va_hana'     => ['label' => 'VA Hana Bank',         'persen' => 4.38, 'channels' => ['HANA']],
-                'va_muamalat' => ['label' => 'VA Muamalat',          'persen' => 4.38, 'channels' => ['MUAMALAT']],
-                'va_permata'  => ['label' => 'VA Permata',           'persen' => 4.38, 'channels' => ['PERMATA']],
-                'va_sampoerna'=> ['label' => 'VA Sahabat Sampoerna', 'persen' => 4.38, 'channels' => ['SAHABAT_SAMPOERNA']],
+                'va_mandiri'   => ['label' => 'VA Mandiri',           'persen' => 1.97, 'channels' => ['MANDIRI']],
+                'va_bri'       => ['label' => 'VA BRI',               'persen' => 3.36, 'channels' => ['BRI']],
+                'va_bca'       => ['label' => 'VA BCA',               'persen' => 3.60, 'channels' => ['BCA']],
+                'va_bjb'       => ['label' => 'VA BJB',               'persen' => 4.38, 'channels' => ['BJB']],
+                'va_bnc'       => ['label' => 'VA BNC',               'persen' => 4.38, 'channels' => ['BNC']],
+                'va_bni'       => ['label' => 'VA BNI',               'persen' => 4.38, 'channels' => ['BNI']],
+                'va_bsi'       => ['label' => 'VA BSI',               'persen' => 4.38, 'channels' => ['BSI']],
+                'va_cimb'      => ['label' => 'VA CIMB',              'persen' => 4.38, 'channels' => ['CIMB']],
+                'va_hana'      => ['label' => 'VA HANA',              'persen' => 4.38, 'channels' => ['HANA']],
+                'va_muamalat'  => ['label' => 'VA MUAMALAT',          'persen' => 4.38, 'channels' => ['MUAMALAT']],
+                'va_permata'   => ['label' => 'VA PERMATA',           'persen' => 4.38, 'channels' => ['PERMATA']],
+                'va_sampoerna' => ['label' => 'VA SAHABAT SAMPOERNA', 'persen' => 4.38, 'channels' => ['SAHABAT_SAMPOERNA']],
             ],
         ],
-        'qr' => [
-            'label' => 'Pembayaran QR',
+        'ewallet' => [
+            'label' => 'E-Wallet',
             'items' => [
-                'qris' => ['label' => 'QRIS', 'persen' => 2.055, 'channels' => ['QRIS']],
+                'shopeepay' => ['label' => 'ShopeePay', 'persen' => 3.35, 'channels' => ['SHOPEEPAY']],
+                'dana'      => ['label' => 'DANA',      'persen' => 3.02, 'channels' => ['DANA']],
+                'gopay'     => ['label' => 'GoPay',     'persen' => 4.38, 'channels' => ['GOPAY']],
+                'ovo'       => ['label' => 'OVO',       'persen' => 4.38, 'channels' => ['OVO']],
+                'linkaja'   => ['label' => 'LinkAja',   'persen' => 4.38, 'channels' => ['LINKAJA']],
             ],
         ],
         'retail' => [
@@ -177,13 +173,13 @@ function pembayaranMetodeGroups(): array
             ],
         ],
         'card' => [
-            'label' => 'Credit Card',
+            'label' => 'Kartu',
             'items' => [
                 'credit_card' => ['label' => 'Kartu Kredit / Debit', 'persen' => 4.38, 'channels' => ['CREDIT_CARD']],
             ],
         ],
         'paylater' => [
-            'label' => 'Paylater',
+            'label' => 'PayLater',
             'items' => [
                 'kredivo' => ['label' => 'Kredivo', 'persen' => 4.38, 'channels' => ['KREDIVO']],
                 'akulaku' => ['label' => 'Akulaku', 'persen' => 4.38, 'channels' => ['AKULAKU']],
@@ -193,7 +189,7 @@ function pembayaranMetodeGroups(): array
     ];
 }
 
-/** Semua metode dalam satu daftar: key => opsi (+ 'group'). */
+/** Semua metode dalam satu daftar: key => opsi. */
 function pembayaranMetodeOptions(): array
 {
     $out = [];
@@ -214,8 +210,10 @@ function pembayaranMetodeOption(string $key): ?array
 }
 
 /**
- * Biaya layanan = harga paket x persen, dibulatkan ke atas ke rupiah penuh.
- * round(..., 4) dulu agar galat float (mis. 3350.0000001) tidak ikut dibulatkan ke atas.
+ * Biaya Admin + VAT = harga paket x persen metode.
+ * Rupiah di Xendit (IDR) harus bilangan bulat, jadi dibulatkan ke atas
+ * ke rupiah penuh (contoh: 2.462,50 -> 2.463; 2.568,75 -> 2.569).
+ * round(..., 4) dulu agar galat float tidak ikut dibulatkan ke atas.
  */
 function pembayaranHitungFee(int $hargaPaket, array $opt): int
 {
@@ -226,9 +224,15 @@ function pembayaranHitungFee(int $hargaPaket, array $opt): int
     return (int) ceil(round($hargaPaket * $persen / 100, 4));
 }
 
+/** Nominal yang ditagihkan sebelum biaya admin (harga paket [+ bagian customer jika diaktifkan]). */
+function pembayaranDasarTagihan(array $split): int
+{
+    return (int) $split['harga_asli']
+        + (PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN ? (int) $split['tambahan_customer'] : 0);
+}
+
 /* ------------------------------------------------------------------
    Muat config/xendit.php dengan aman
-   (biaya layanan sekarang dihitung di file ini, bukan di xendit.php)
    ------------------------------------------------------------------ */
 $xenditLoadError = '';
 try {
@@ -333,8 +337,8 @@ try {
 
 /* ------------------------------------------------------------------
    Kolom tagihan yang menunjuk ke paket_wifi (jika ada).
-   Dipakai untuk mengambil harga langsung dari tabel paket_wifi.
-   Jika tidak ada, harga paket diambil dari tagihan.jumlah.
+   Harga paket diambil dari paket_wifi.harga. Jika tagihan tidak punya
+   kolom penghubung, dipakai tagihan.jumlah (harga paket saat order).
    ------------------------------------------------------------------ */
 $tagihanPaketCol = '';
 try {
@@ -358,10 +362,7 @@ $tagihanSelect = 'SELECT id, id_customer, nomor_tagihan, jumlah, status'
     . ($tagihanPaketCol !== '' ? ', `' . $tagihanPaketCol . '` AS paket_ref' : '')
     . ' FROM tagihan WHERE id = ? AND id_customer = ? LIMIT 1';
 
-/**
- * Info paket untuk tagihan: harga dari paket_wifi jika tagihan terhubung ke paket,
- * jika tidak, pakai tagihan.jumlah.
- */
+/** Info paket untuk tagihan: harga dari paket_wifi, cadangan tagihan.jumlah. */
 function pembayaranPaketInfo(mysqli $conn, ?array $tagihan): array
 {
     $info = [
@@ -408,7 +409,7 @@ $requiredCols = [
 ];
 
 /*
- * Kolom OPSIONAL untuk rincian billing (lihat SQL):
+ * Kolom OPSIONAL untuk pembukuan:
  *   ALTER TABLE pembayaran
  *     ADD COLUMN harga_asli      DECIMAL(15,2) NULL DEFAULT NULL,
  *     ADD COLUMN markup          DECIMAL(15,2) NULL DEFAULT NULL,
@@ -416,9 +417,10 @@ $requiredCols = [
  *     ADD COLUMN bagian_customer DECIMAL(15,2) NULL DEFAULT NULL,
  *     ADD COLUMN bagian_internal DECIMAL(15,2) NULL DEFAULT NULL;
  *
- * Kolom biaya_layanan juga OPSIONAL:
  *   ALTER TABLE pembayaran
  *     ADD COLUMN biaya_layanan DECIMAL(15,2) NOT NULL DEFAULT 0 AFTER jumlah;
+ *
+ * biaya_layanan = Biaya Admin + VAT.
  */
 $hasFeeCol = in_array('biaya_layanan', $pembayaranCols, true);
 
@@ -447,8 +449,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
     } elseif (!csrf_ok()) {
         $error = 'Sesi kedaluwarsa. Muat ulang halaman sebelum melanjutkan.';
     } else {
-        $feeOptionKey = (string) ($_POST['metode'] ?? '');
-        $feeOption = pembayaranMetodeOption($feeOptionKey);
+        $feeOption = pembayaranMetodeOption((string) ($_POST['metode'] ?? ''));
 
         if ($feeOption === null) {
             $error = 'Silakan pilih metode pembayaran terlebih dahulu.';
@@ -471,6 +472,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
             try {
                 $conn->begin_transaction();
                 $transactionOpen = true;
+
+                // Kunci baris tagihan agar dua klik bersamaan tidak membuat invoice ganda.
                 $stmt = $conn->prepare($tagihanSelect . ' FOR UPDATE');
                 $stmt->bind_param('ii', $tagihanId, $customerId);
                 $stmt->execute();
@@ -484,7 +487,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     throw new RuntimeException('Tagihan ini tidak lagi dapat dibayar.');
                 }
 
-                // Harga paket dari tabel paket_wifi (atau tagihan.jumlah jika tidak terhubung).
+                // Harga paket asli dari database (paket_wifi).
                 $paketInfo = pembayaranPaketInfo($conn, $tagihan);
                 $amount = (float) $paketInfo['harga'];
                 if (
@@ -496,16 +499,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     throw new RuntimeException('Nominal harga paket tidak valid.');
                 }
 
-                // Harga paket 100% Customer + 50% biaya tambahan.
+                // Pembagian Customer/Internal tetap dihitung untuk pembukuan.
                 $split = billingCharges($amount);
-                $customerAmount = (int) $split['subtotal_customer'];
-                if ($customerAmount <= 0) {
-                    throw new RuntimeException('Nominal subtotal customer tidak valid.');
-                }
+                $dasar = pembayaranDasarTagihan($split);
 
-                // Biaya layanan = harga paket x persen metode yang dipilih.
+                // Biaya Admin + VAT dan total, dihitung ulang di server (bukan dari browser).
                 $fee = pembayaranHitungFee((int) $split['harga_asli'], $feeOption);
-                $total = $customerAmount + $fee;
+                $total = $dasar + $fee;
 
                 $externalId = 'YESNET-C' . $customerId . '-' . strtoupper(bin2hex(random_bytes(16)));
                 $paymentNumber = 'PAY-' . strtoupper(bin2hex(random_bytes(8)));
@@ -513,8 +513,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 $pending = 'PENDING';
 
                 /*
-                 * Invoice pending lama dipakai lagi HANYA jika metode dan nominalnya
-                 * sama. Jika berbeda, invoice lama dibatalkan & di-expire di Xendit.
+                 * Cegah invoice ganda:
+                 * - Invoice pending dengan metode & nominal SAMA dipakai lagi.
+                 * - Invoice pending lain dibatalkan dan di-expire di Xendit.
                  */
                 $stmt = $conn->prepare(
                     "SELECT id, xendit_invoice_id, xendit_invoice_url, metode_pembayaran, jumlah
@@ -531,7 +532,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
 
                 foreach ($pendingRows as $row) {
                     $sameInvoice = (string) ($row['metode_pembayaran'] ?? '') === $method
-                        && (int) round((float) ($row['jumlah'] ?? 0)) === (int) round($total)
+                        && (int) round((float) ($row['jumlah'] ?? 0)) === $total
                         && !empty($row['xendit_invoice_url']);
 
                     if ($sameInvoice) {
@@ -557,7 +558,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     }
                 }
 
-                // jumlah = subtotal customer + biaya layanan
+                // jumlah = total yang ditagihkan; biaya_layanan = Biaya Admin + VAT
+                $totalDb = (float) $total;
+                $feeDb = (float) $fee;
                 if ($hasFeeCol) {
                     $stmt = $conn->prepare(
                         "INSERT INTO pembayaran
@@ -571,8 +574,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                         $tagihanId,
                         $customerId,
                         $paymentNumber,
-                        $total,
-                        $fee,
+                        $totalDb,
+                        $feeDb,
                         $method,
                         $pending,
                         $externalId
@@ -590,7 +593,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                         $tagihanId,
                         $customerId,
                         $paymentNumber,
-                        $total,
+                        $totalDb,
                         $method,
                         $pending,
                         $externalId
@@ -600,6 +603,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 $paymentId = (int) $conn->insert_id;
                 $stmt->close();
 
+                // Simpan pembagian Customer/Internal untuk pembukuan (jika kolomnya ada).
                 if ($availableSplitCols) {
                     $splitValues = [
                         'harga_asli'      => (float) $split['harga_asli'],
@@ -632,11 +636,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 $baseUrl = xenditConfig()['app_url'];
                 $invoicePayload = [
                     'external_id' => $externalId,
-                    'amount' => (int) round($total),
+                    'amount' => $total,   // sama persis dengan Total Pembayaran di halaman
                     'currency' => 'IDR',
                     'description' => 'Pembayaran tagihan ' . (string) $tagihan['nomor_tagihan'],
                     'invoice_duration' => 259200,
-                    // Kunci invoice ke metode yang dipilih agar fee sesuai.
+                    // Invoice dikunci ke metode yang dipilih agar biaya sesuai.
                     'payment_methods' => $feeOption['channels'],
                     'success_redirect_url' => $baseUrl . '/hasil_pembayaran.php?id=' . $paymentId,
                     'failure_redirect_url' => $baseUrl . '/hasil_pembayaran.php?id=' . $paymentId,
@@ -646,19 +650,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                         'price' => (int) $split['harga_asli'],
                     ]],
                 ];
-                if ((int) $split['tambahan_customer'] > 0) {
+                if (PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN && (int) $split['tambahan_customer'] > 0) {
                     $invoicePayload['items'][] = [
-                        'name' => 'Biaya tambahan (PPN & lainnya) - bagian Customer '
-                            . (int) $split['customer_persen'] . '%',
+                        'name' => 'Biaya tambahan',
                         'quantity' => 1,
                         'price' => (int) $split['tambahan_customer'],
                     ];
                 }
                 if ($fee > 0) {
                     $invoicePayload['fees'] = [[
-                        'type' => 'Biaya Layanan ' . $feeOption['label']
-                            . ' (' . billingPercentLabel($feeOption['persen']) . '%)',
-                        'value' => (int) $fee,
+                        'type' => 'Biaya Admin + VAT',
+                        'value' => $fee,
                     ]];
                 }
                 $payerEmail = filter_var((string) ($cust['email'] ?? ''), FILTER_VALIDATE_EMAIL);
@@ -676,6 +678,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                     || strtolower((string) parse_url($invoiceUrl, PHP_URL_SCHEME)) !== 'https'
                 ) {
                     throw new RuntimeException('Respons invoice Xendit tidak lengkap atau tidak valid.');
+                }
+                if (isset($invoice['amount']) && (int) round((float) $invoice['amount']) !== $total) {
+                    throw new RuntimeException('Nominal invoice Xendit tidak sama dengan total pembayaran.');
                 }
 
                 $stmt = $conn->prepare(
@@ -760,7 +765,7 @@ if (!$tagihan && $error === '') {
 
 if ($tagihan) {
     try {
-        $want = ['id', 'status', 'payment_provider', 'xendit_invoice_url', 'jumlah', 'biaya_layanan', 'metode_pembayaran'];
+        $want = ['id', 'status', 'payment_provider', 'xendit_invoice_url', 'jumlah', 'metode_pembayaran'];
         $have = $pembayaranCols
             ? array_values(array_intersect($want, $pembayaranCols))
             : ['id', 'status'];
@@ -789,15 +794,12 @@ if ($tagihan) {
     }
 }
 
-$hasPendingInvoice = $payment
-    && ($payment['payment_provider'] ?? '') === 'xendit'
-    && strtolower((string) ($payment['status'] ?? '')) === 'pending'
-    && !empty($payment['xendit_invoice_url']);
-
-// Rincian yang ditampilkan ke pelanggan.
-$hargaPaketTampil = (int) $paketInfo['harga'];
-$splitTampil = billingCharges($hargaPaketTampil);
-$customerTampil = (int) $splitTampil['subtotal_customer'];
+/* ------------------------------------------------------------------
+   Data tampilan
+   ------------------------------------------------------------------ */
+$splitTampil = billingCharges((int) $paketInfo['harga']);
+$hargaPaketTampil = (int) $splitTampil['harga_asli'];
+$dasarTampil = pembayaranDasarTagihan($splitTampil);
 
 $metodeGroups = [];
 $feeOptions = [];
@@ -810,55 +812,42 @@ if ($xenditLoadError === '') {
 }
 
 /*
- * Cocokkan invoice pending dengan aturan biaya sekarang. Jika nominalnya tidak
- * sesuai (mis. dibuat dengan persen lama), invoice dianggap tidak berlaku.
+ * Invoice pending terakhir dianggap masih berlaku hanya jika metodenya ada di
+ * daftar dan nominalnya sama dengan aturan sekarang. Invoice lama (rumus lama)
+ * tidak dipakai lagi; saat Customer menekan Bayar, invoice baru dibuat dan
+ * invoice lama di-expire.
  */
 $pendingMethodKey = '';
 $pendingMethodLabel = '';
-$pendingStale = false;
-
-if ($hasPendingInvoice) {
-    $pendingMethodLabel = (string) ($payment['metode_pembayaran'] ?? '');
-    $expectedTotal = null;
-
+$pendingUrl = '';
+if (
+    $payment
+    && ($payment['payment_provider'] ?? '') === 'xendit'
+    && strtolower((string) ($payment['status'] ?? '')) === 'pending'
+    && !empty($payment['xendit_invoice_url'])
+) {
     foreach ($feeOptions as $optKey => $opt) {
-        if ('Xendit ' . (string) $opt['label'] === $pendingMethodLabel) {
-            $pendingMethodKey = (string) $optKey;
-            $expectedTotal = $customerTampil + pembayaranHitungFee((int) $splitTampil['harga_asli'], $opt);
+        if ('Xendit ' . $opt['label'] === (string) ($payment['metode_pembayaran'] ?? '')) {
+            $expected = $dasarTampil + pembayaranHitungFee($hargaPaketTampil, $opt);
+            if (!isset($payment['jumlah']) || (int) round((float) $payment['jumlah']) === $expected) {
+                $pendingMethodKey = (string) $optKey;
+                $pendingMethodLabel = (string) $opt['label'];
+                $pendingUrl = (string) $payment['xendit_invoice_url'];
+            }
             break;
         }
     }
-
-    if (
-        $expectedTotal === null
-        || (isset($payment['jumlah']) && (int) round((float) $payment['jumlah']) !== $expectedTotal)
-    ) {
-        // Metode lama sudah tidak ada di daftar, atau nominal tidak sesuai aturan baru.
-        $pendingStale = true;
-        $hasPendingInvoice = false;
-        $pendingMethodKey = '';
-    }
 }
 
-if ($hasPendingInvoice) {
-    if (isset($payment['biaya_layanan'])) {
-        $feeTampil = (float) $payment['biaya_layanan'];
-        $totalTampil = (float) ($payment['jumlah'] ?? ($customerTampil + $feeTampil));
-    } else {
-        $totalTampil = (float) ($payment['jumlah'] ?? $customerTampil);
-        $feeTampil = max(0.0, $totalTampil - $customerTampil);
-    }
-} else {
-    $feeTampil = 0.0;
-    $totalTampil = (float) $customerTampil;
-}
-
-// Pertahankan pilihan metode jika halaman dimuat ulang setelah error.
+// Metode terpilih: kiriman form (setelah error) > invoice pending > metode pertama.
 $selectedMethod = (string) ($_POST['metode'] ?? $pendingMethodKey);
 if (!isset($feeOptions[$selectedMethod])) {
-    $selectedMethod = '';
+    $optionKeys = array_keys($feeOptions);
+    $selectedMethod = $optionKeys ? (string) $optionKeys[0] : '';
 }
-$selectedGroup = $selectedMethod !== '' ? (string) $feeOptions[$selectedMethod]['group'] : '';
+
+$feeTampil = $selectedMethod !== '' ? pembayaranHitungFee($hargaPaketTampil, $feeOptions[$selectedMethod]) : 0;
+$totalTampil = $dasarTampil + $feeTampil;
 
 $pageTitle = 'Pembayaran';
 $step = 3;
@@ -866,48 +855,26 @@ $narrow = true;
 require __DIR__ . '/inc/header.php';
 ?>
 <style>
-    .pay-methods { margin: 6px 0 4px; }
-    .pay-group {
-        border: 1px solid #e3e8f0;
+    .pay-field { margin: 16px 0 6px; }
+    .pay-field label { display: block; font-weight: 600; margin-bottom: 8px; }
+    .pay-select {
+        width: 100%;
+        padding: 12px 40px 12px 14px;
+        font: inherit;
+        font-size: 15px;
+        color: #1e293b;
+        background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%2394a3b8' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 14px center;
+        border: 1px solid #d6dde8;
         border-radius: 10px;
-        background: #fff;
-        margin-bottom: 10px;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, .06);
-        overflow: hidden;
-    }
-    .pay-group > summary {
-        list-style: none;
+        appearance: none;
+        -webkit-appearance: none;
         cursor: pointer;
-        padding: 14px 16px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        color: #1a73e8;
-        font-weight: 600;
-        user-select: none;
+        box-sizing: border-box;
     }
-    .pay-group > summary::-webkit-details-marker { display: none; }
-    .pay-group > summary .pg-meta { color: #64748b; font-weight: 400; font-size: 12px; margin-left: auto; }
-    .pay-group > summary .pg-chev {
-        width: 9px; height: 9px; flex: none;
-        border-right: 2px solid #94a3b8; border-bottom: 2px solid #94a3b8;
-        transform: rotate(45deg); transition: transform .2s; margin-top: -4px;
-    }
-    .pay-group[open] > summary .pg-chev { transform: rotate(-135deg); margin-top: 4px; }
-    .pay-group[open] > summary { border-bottom: 1px solid #eef1f6; }
-    .pay-opt {
-        display: flex; align-items: center; gap: 10px;
-        padding: 12px 16px; cursor: pointer;
-        border-bottom: 1px dashed #eef1f6;
-    }
-    .pay-opt:last-child { border-bottom: 0; }
-    .pay-opt:hover { background: #f7faff; }
-    .pay-opt:has(input:checked) { background: #eef5ff; }
-    .pay-opt input { margin: 0; flex: none; }
-    .pay-opt .po-name { flex: 1; font-weight: 600; color: #1e293b; }
-    .pay-opt .po-pct { display: block; font-size: 12px; font-weight: 400; color: #64748b; }
-    .pay-opt .po-fee { font-weight: 700; color: #1e293b; white-space: nowrap; }
+    .pay-select:focus { outline: none; border-color: #1a73e8; box-shadow: 0 0 0 3px rgba(26, 115, 232, .15); }
+    .pay-total { font-size: 17px; }
+    .pay-total b { color: #1a73e8; }
+    .pay-note { font-size: 13px; margin: 10px 0 16px; }
 </style>
 
 <div class="page-head enter">
@@ -918,118 +885,66 @@ require __DIR__ . '/inc/header.php';
     <?php if ($error !== ''): ?>
         <div class="alert err" role="alert"><?= e($error) ?></div>
     <?php endif; ?>
+
     <?php if ($tagihan): ?>
         <div class="sum"><span>No. tagihan</span><b><?= e($tagihan['nomor_tagihan']) ?></b></div>
         <?php if ($paketInfo['nama'] !== ''): ?>
             <div class="sum"><span>Paket</span><b><?= e($paketInfo['nama']) ?><?= $paketInfo['speed'] !== '' ? ' (' . e($paketInfo['speed']) . ' Mbps)' : '' ?></b></div>
         <?php endif; ?>
 
-        <p style="margin:14px 0 4px"><b>Rincian biaya</b></p>
-        <div class="sum"><span>Harga paket (100% Customer)</span><b><?= rupiah($splitTampil['harga_asli']) ?></b></div>
-        <?php foreach ($splitTampil['komponen'] as $komp): ?>
-            <div class="sum"><span><?= e($komp['label']) ?> <?= e(billingPercentLabel($komp['persen'])) ?>%</span><b><?= rupiah($komp['nominal']) ?></b></div>
-        <?php endforeach; ?>
-        <?php if (count($splitTampil['komponen']) > 1): ?>
-            <div class="sum"><span>Total biaya tambahan</span><b><?= rupiah($splitTampil['tambahan']) ?></b></div>
-        <?php endif; ?>
-        <div class="sum"><span>Biaya tambahan ditanggung Customer (<?= (int) $splitTampil['customer_persen'] ?>%)</span><b><?= rupiah($splitTampil['tambahan_customer']) ?></b></div>
-        <div class="sum"><span>Biaya tambahan ditanggung Internal (<?= (int) $splitTampil['internal_persen'] ?>%)</span><b><?= rupiah($splitTampil['tambahan_internal']) ?></b></div>
-        <div class="sum"><span><b>Subtotal Customer</b></span><b><?= rupiah($splitTampil['subtotal_customer']) ?></b></div>
-        <p class="muted" style="font-size:13px;margin:6px 0 10px">Harga paket dibayar penuh oleh Customer. Biaya tambahan dibagi <?= (int) $splitTampil['customer_persen'] ?>:<?= (int) $splitTampil['internal_persen'] ?>; bagian Internal tidak ditagihkan kepada Anda.</p>
-
-        <?php if ($hasPendingInvoice): ?>
-            <?php if ($feeTampil > 0): ?>
-                <div class="sum"><span>Biaya layanan pembayaran</span><b><?= rupiah($feeTampil) ?></b></div>
-            <?php endif; ?>
-            <div class="sum"><span>Total pembayaran</span><b><?= rupiah($totalTampil) ?></b></div>
-            <?php if ($pendingMethodLabel !== ''): ?>
-                <div class="sum"><span>Metode pembayaran</span><b><?= e(preg_replace('/^Xendit\s+/', '', $pendingMethodLabel)) ?></b></div>
-            <?php endif; ?>
-            <div class="actions">
-                <a class="btn btn-primary" href="<?= e($payment['xendit_invoice_url']) ?>">Lanjutkan pembayaran di Xendit</a>
-            </div>
-        <?php endif; ?>
-
-        <?php if ($pendingStale): ?>
-            <div class="alert err" role="alert">Invoice sebelumnya sudah tidak sesuai dengan rincian biaya terbaru. Silakan pilih metode pembayaran dan buat invoice baru.</div>
-        <?php endif; ?>
-
-        <?php if (strtolower((string) $tagihan['status']) !== 'paid' && $metodeGroups): ?>
+        <?php if (strtolower((string) $tagihan['status']) !== 'paid' && $feeOptions): ?>
             <form method="post" action="pembayaran.php?tagihan=<?= (int) $tagihanId ?>" id="pay-form">
                 <?= csrf_field() ?>
-                <p style="margin:<?= $hasPendingInvoice ? '22px' : '14px' ?> 0 8px"><b><?= $hasPendingInvoice ? 'Ingin ganti metode pembayaran?' : 'Metode Pembayaran' ?></b></p>
 
-                <div class="pay-methods">
-                    <?php $firstRadio = true; ?>
-                    <?php foreach ($metodeGroups as $groupKey => $group):
-                        $persenList = array_map(static fn ($o) => (float) $o['persen'], $group['items']);
-                        $minP = min($persenList);
-                        $maxP = max($persenList);
-                        $meta = $minP === $maxP
-                            ? billingPercentLabel($minP) . '%'
-                            : billingPercentLabel($minP) . '% – ' . billingPercentLabel($maxP) . '%';
-                        ?>
-                        <details class="pay-group" data-group="<?= e($groupKey) ?>" <?= $groupKey === $selectedGroup ? 'open' : '' ?>>
-                            <summary>
-                                <span><?= e($group['label']) ?></span>
-                                <span class="pg-meta"><?= e($meta) ?></span>
-                                <span class="pg-chev" aria-hidden="true"></span>
-                            </summary>
-                            <?php foreach ($group['items'] as $key => $opt):
-                                $optFee = pembayaranHitungFee((int) $splitTampil['harga_asli'], $opt); ?>
-                                <label class="pay-opt">
-                                    <input type="radio" name="metode" value="<?= e($key) ?>"
-                                           data-fee="<?= (int) $optFee ?>"
-                                           data-label="<?= e($opt['label']) ?>"
-                                           <?= $firstRadio ? 'required' : '' ?>
-                                           <?= (string) $key === $selectedMethod ? 'checked' : '' ?>>
-                                    <span class="po-name">
+                <div class="pay-field">
+                    <label for="metode">Metode Pembayaran</label>
+                    <select name="metode" id="metode" class="pay-select" required>
+                        <?php foreach ($metodeGroups as $group): ?>
+                            <optgroup label="<?= e($group['label']) ?>">
+                                <?php foreach ($group['items'] as $key => $opt): ?>
+                                    <option value="<?= e($key) ?>"
+                                            data-fee="<?= pembayaranHitungFee($hargaPaketTampil, $opt) ?>"
+                                            <?= (string) $key === $selectedMethod ? 'selected' : '' ?>>
                                         <?= e($opt['label']) ?>
-                                        <span class="po-pct"><?= e(billingPercentLabel($opt['persen'])) ?>% × <?= rupiah($splitTampil['harga_asli']) ?></span>
-                                    </span>
-                                    <span class="po-fee">+ <?= rupiah($optFee) ?></span>
-                                </label>
-                                <?php $firstRadio = false; ?>
-                            <?php endforeach; ?>
-                        </details>
-                    <?php endforeach; ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </optgroup>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
 
-                <div class="sum"><span>Metode dipilih</span><b id="method-view">-</b></div>
-                <div class="sum"><span>Biaya layanan pembayaran</span><b id="fee-view">-</b></div>
-                <div class="sum"><span>Total pembayaran</span><b id="total-view"><?= rupiah($customerTampil) ?></b></div>
-                <p class="muted" style="font-size:13px;margin:8px 0 16px">Biaya layanan = harga paket × persen metode yang dipilih. Invoice hanya akan menampilkan metode tersebut.</p>
-                <?php if ($hasPendingInvoice): ?>
-                    <p class="muted" style="font-size:13px;margin:-8px 0 16px">Jika Anda memilih metode lain, invoice sebelumnya otomatis dibatalkan dan diganti invoice baru.</p>
+                <div class="sum"><span>Harga Paket Internet</span><b><?= rupiah($dasarTampil) ?></b></div>
+                <div class="sum"><span>Biaya Admin + VAT</span><b id="fee-view"><?= rupiah($feeTampil) ?></b></div>
+                <div class="sum pay-total"><span><b style="color:inherit">Total Pembayaran</b></span><b id="total-view"><?= rupiah($totalTampil) ?></b></div>
+
+                <?php if ($pendingUrl !== ''): ?>
+                    <p class="muted pay-note">Anda memiliki invoice <?= e($pendingMethodLabel) ?> yang belum dibayar. Jika memilih metode lain, invoice tersebut otomatis dibatalkan dan diganti.</p>
+                <?php else: ?>
+                    <p class="muted pay-note">Anda akan diarahkan ke halaman pembayaran Xendit.</p>
                 <?php endif; ?>
-                <button class="btn btn-primary btn-block" type="submit" id="pay-submit"><?= $hasPendingInvoice ? 'Buat invoice dengan metode ini' : 'Buat invoice Xendit' ?></button>
+
+                <button class="btn btn-primary btn-block" type="submit" id="pay-submit">Bayar Sekarang</button>
             </form>
             <script>
             (function () {
-                var bill = <?= (int) $customerTampil ?>; // subtotal customer
-                var fmt = function (n) { return 'Rp ' + n.toLocaleString('id-ID'); };
-                var groups = document.querySelectorAll('.pay-group');
+                var dasar = <?= (int) $dasarTampil ?>;
+                var select = document.getElementById('metode');
+                var form = document.getElementById('pay-form');
                 var btn = document.getElementById('pay-submit');
+                var fmt = function (n) { return 'Rp ' + n.toLocaleString('id-ID'); };
 
                 function update() {
-                    var r = document.querySelector('input[name="metode"]:checked');
-                    var fee = r ? parseInt(r.dataset.fee, 10) : 0;
-                    document.getElementById('method-view').textContent = r ? r.dataset.label : '-';
-                    document.getElementById('fee-view').textContent = r ? fmt(fee) : '-';
-                    document.getElementById('total-view').textContent = fmt(bill + fee);
-                    btn.disabled = !r;
+                    var opt = select.options[select.selectedIndex];
+                    var fee = opt ? parseInt(opt.getAttribute('data-fee'), 10) || 0 : 0;
+                    document.getElementById('fee-view').textContent = fmt(fee);
+                    document.getElementById('total-view').textContent = fmt(dasar + fee);
                 }
 
-                // Accordion: hanya satu grup yang terbuka.
-                groups.forEach(function (g) {
-                    g.addEventListener('toggle', function () {
-                        if (!g.open) return;
-                        groups.forEach(function (o) { if (o !== g) o.open = false; });
-                    });
-                });
-
-                document.querySelectorAll('input[name="metode"]').forEach(function (el) {
-                    el.addEventListener('change', update);
+                select.addEventListener('change', update);
+                // Cegah klik ganda yang bisa membuat dua invoice.
+                form.addEventListener('submit', function () {
+                    btn.disabled = true;
+                    btn.textContent = 'Memproses...';
                 });
                 update();
             })();
