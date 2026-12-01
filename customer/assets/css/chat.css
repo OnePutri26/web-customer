@@ -249,51 +249,6 @@
 
 
 /* =========================================================
-   TOPIK
-========================================================= */
-
-.chat-topics {
-    padding: 10px 20px;
-    display: flex;
-    gap: 8px;
-    overflow-x: auto;
-    border-bottom: 1px solid var(--chat-border);
-    background: var(--chat-surface);
-    scrollbar-width: none;
-}
-
-.chat-topics::-webkit-scrollbar {
-    display: none;
-}
-
-.chat-page .chat-panel a.chat-topic {
-    padding: 7px 13px;
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border: 1px solid var(--chat-border);
-    border-radius: 999px;
-    color: var(--chat-muted);
-    background: var(--chat-surface);
-    font-size: 12.5px;
-    font-weight: 600;
-    transition: .2s ease;
-}
-
-.chat-page .chat-panel a.chat-topic:hover {
-    color: var(--chat-primary);
-    border-color: var(--chat-primary-line);
-}
-
-.chat-page .chat-panel a.chat-topic.active {
-    color: #fff;
-    border-color: transparent;
-    background: var(--chat-primary);
-}
-
-
-/* =========================================================
    INFO: CUSTOMER CARE SEDANG MENANGANI
 ========================================================= */
 
@@ -1166,9 +1121,6 @@
         display: none;
     }
 
-    .chat-topics {
-        padding: 9px 14px;
-    }
 
     .chat-handler-note {
         padding: 8px 14px;

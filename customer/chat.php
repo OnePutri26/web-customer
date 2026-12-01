@@ -806,6 +806,16 @@ function getCustomerBill(mysqli $conn, int $customerId): ?array
 
 function yenaBillReply(mysqli $conn, array $customer): string
 {
+    return "Berikut ringkasan akun dan tagihan Anda:\n\n"
+        . yenaAccountSummary($customer)
+        . "\n\n" . yenaBillDetails($conn, $customer)
+        . "\n\nPembayaran bisa melalui Virtual Account (BCA, Mandiri, BNI), e-wallet (OVO, DANA, GoPay), atau QRIS."
+        . "\n\nIngin link pembayaran?\n1. Ya, kirim link pembayaran\n2. Tidak, kembali ke menu";
+}
+
+
+function yenaBillDetails(mysqli $conn, array $customer): string
+{
     try {
         $bill = getCustomerBill($conn, (int) ($customer['id'] ?? 0));
     } catch (Throwable $e) {
@@ -846,11 +856,287 @@ function yenaBillReply(mysqli $conn, array $customer): string
             . "\n📌 Status: " . yenaValue($status);
     }
 
-    return "Berikut ringkasan akun dan tagihan Anda:\n\n"
-        . yenaAccountSummary($customer)
-        . "\n\n" . $billText
-        . "\n\nPembayaran bisa melalui Virtual Account (BCA, Mandiri, BNI), e-wallet (OVO, DANA, GoPay), atau QRIS."
-        . "\n\nIngin link pembayaran?\n1. Ya, kirim link pembayaran\n2. Tidak, kembali ke menu";
+    return $billText;
+}
+
+
+/*
+|--------------------------------------------------------------------------
+| YENA AI (Claude API)
+| Menjawab pertanyaan bebas customer berdasarkan data akun, tagihan,
+| paket, FAQ, dan kontak. Bila AI belum diatur / gagal, YeNa kembali
+| memakai FAQ dan arahan ke petugas seperti biasa.
+| Pengaturan: config/ai.php
+|--------------------------------------------------------------------------
+*/
+
+function loadAiConfig(): array
+{
+    $file   = __DIR__ . '/../config/ai.php';
+    $config = is_file($file) ? require $file : [];
+
+    if (!is_array($config)) {
+        $config = [];
+    }
+
+    $apiKey = trim((string) ($config['api_key'] ?? ''));
+
+    if ($apiKey === '') {
+        $apiKey = trim((string) getenv('ANTHROPIC_API_KEY'));
+    }
+
+    return [
+        'enabled'    => (bool) ($config['enabled'] ?? true) && $apiKey !== '' && function_exists('curl_init'),
+        'api_key'    => $apiKey,
+        'model'      => (string) ($config['model'] ?? 'claude-haiku-5-5'),
+        'max_tokens' => max(100, (int) ($config['max_tokens'] ?? 600)),
+        'timeout'    => max(5, (int) ($config['timeout'] ?? 25)),
+    ];
+}
+
+
+/** Daftar paket untuk pengetahuan AI (kolom dibaca otomatis). */
+function aiPackageList(mysqli $conn): string
+{
+    if (!tableExists($conn, 'paket_wifi')) {
+        return '';
+    }
+
+    try {
+        $result = $conn->query('SELECT * FROM paket_wifi LIMIT 20');
+        $lines  = [];
+
+        while ($result && ($row = $result->fetch_assoc())) {
+            $parts = [];
+
+            foreach ($row as $key => $value) {
+                if (
+                    $value === null || $value === '' || !is_scalar($value) ||
+                    preg_match('/^(id|.*_id|created_at|updated_at|deleted_at|gambar|image|foto)$/i', (string) $key)
+                ) {
+                    continue;
+                }
+
+                $parts[] = $key . ': ' . mb_substr(trim((string) $value), 0, 150);
+            }
+
+            if ($parts !== []) {
+                $lines[] = '- ' . implode('; ', $parts);
+            }
+        }
+
+        return implode("\n", $lines);
+    } catch (Throwable $e) {
+        error_log('Chat YESNET AI package list failed: ' . $e->getMessage());
+
+        return '';
+    }
+}
+
+
+/** FAQ aktif untuk pengetahuan AI. */
+function aiFaqList(mysqli $conn): string
+{
+    if (
+        !columnExists($conn, 'faq_auto_replies', 'keywords') ||
+        !columnExists($conn, 'faq_auto_replies', 'answer') ||
+        !columnExists($conn, 'faq_auto_replies', 'is_active')
+    ) {
+        return '';
+    }
+
+    try {
+        $result = $conn->query('SELECT keywords, answer FROM faq_auto_replies WHERE is_active = 1 LIMIT 40');
+        $lines  = [];
+
+        while ($result && ($row = $result->fetch_assoc())) {
+            $lines[] = '- Topik: ' . mb_substr((string) $row['keywords'], 0, 120)
+                . "\n  Jawaban: " . mb_substr((string) $row['answer'], 0, 600);
+        }
+
+        return implode("\n", $lines);
+    } catch (Throwable $e) {
+        error_log('Chat YESNET AI FAQ list failed: ' . $e->getMessage());
+
+        return '';
+    }
+}
+
+
+/**
+ * Riwayat percakapan terakhir dalam format Claude API (user/assistant bergantian).
+ */
+function fetchAiHistory(mysqli $conn, int $roomId, int $limit = 12): array
+{
+    $sql = "SELECT sender_type, sender_id, message FROM chat_messages WHERE id_room = ?";
+
+    if (CHAT_RETENTION_HOURS > 0) {
+        $sql .= " AND created_at >= (NOW() - INTERVAL " . (int) CHAT_RETENTION_HOURS . " HOUR)";
+    }
+
+    $sql .= " ORDER BY id DESC LIMIT " . (int) $limit;
+
+    try {
+        $stmt = $conn->prepare($sql);
+        $stmt->bind_param('i', $roomId);
+        $stmt->execute();
+        $rows = array_reverse(statementFetchAll($stmt));
+        $stmt->close();
+    } catch (Throwable $e) {
+        error_log('Chat YESNET AI history failed: ' . $e->getMessage());
+
+        return [];
+    }
+
+    $messages = [];
+
+    foreach ($rows as $row) {
+        $isCustomer = (string) $row['sender_type'] === 'customer';
+        $role       = $isCustomer ? 'user' : 'assistant';
+        $text       = mb_substr(trim((string) $row['message']), 0, 1500);
+
+        if ($text === '') {
+            continue;
+        }
+
+        if (!$isCustomer && (int) $row['sender_id'] !== 0) {
+            $text = '[Balasan petugas Customer Care] ' . $text;
+        }
+
+        $last = count($messages) - 1;
+
+        if ($last >= 0 && $messages[$last]['role'] === $role) {
+            $messages[$last]['content'] .= "\n\n" . $text;
+        } else {
+            $messages[] = ['role' => $role, 'content' => $text];
+        }
+    }
+
+    while ($messages !== [] && $messages[0]['role'] !== 'user') {
+        array_shift($messages);
+    }
+
+    return $messages;
+}
+
+
+/** Bersihkan format markdown karena bubble chat menampilkan teks biasa. */
+function cleanAiText(string $text): string
+{
+    $text = preg_replace('/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/u', '$1: $2', $text);
+    $text = preg_replace('/^\s{0,3}#{1,6}\s*/mu', '', (string) $text);
+    $text = str_replace(['**', '__', '`'], '', (string) $text);
+    $text = preg_replace("/\n{3,}/", "\n\n", (string) $text);
+
+    return mb_substr(trim((string) $text), 0, 1800);
+}
+
+
+function callClaudeApi(array $ai, string $system, array $messages): ?string
+{
+    $payload = json_encode([
+        'model'      => $ai['model'],
+        'max_tokens' => $ai['max_tokens'],
+        'system'     => $system,
+        'messages'   => $messages,
+    ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+
+    if ($payload === false) {
+        return null;
+    }
+
+    $ch = curl_init('https://api.anthropic.com/v1/messages');
+
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POSTFIELDS     => $payload,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_TIMEOUT        => $ai['timeout'],
+        CURLOPT_HTTPHEADER     => [
+            'content-type: application/json',
+            'x-api-key: ' . $ai['api_key'],
+            'anthropic-version: 2023-06-01',
+        ],
+    ]);
+
+    $body   = curl_exec($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $error  = curl_error($ch);
+    curl_close($ch);
+
+    if ($body === false || $status !== 200) {
+        error_log('Chat YESNET AI failed: HTTP ' . $status . ' ' . $error . ' ' . mb_substr((string) $body, 0, 300));
+
+        return null;
+    }
+
+    $data = json_decode((string) $body, true);
+    $text = '';
+
+    foreach (($data['content'] ?? []) as $block) {
+        if (($block['type'] ?? '') === 'text') {
+            $text .= (string) $block['text'];
+        }
+    }
+
+    $text = cleanAiText($text);
+
+    return $text !== '' ? $text : null;
+}
+
+
+function askYenaAi(
+    mysqli $conn,
+    array $ai,
+    array $customer,
+    array $contacts,
+    int $roomId,
+    string $question
+): ?string {
+    $region   = detectRegion($customer);
+    $packages = aiPackageList($conn);
+    $faq      = aiFaqList($conn);
+
+    $system = <<<PROMPT
+Kamu adalah YeNa, asisten virtual layanan internet Yesnet di portal pelanggan.
+Kamu sedang berbicara dengan pelanggan yang SUDAH LOGIN; data akunnya ada di bagian DATA di bawah.
+
+ATURAN:
+- Jawab dalam Bahasa Indonesia yang ramah, sopan, dan singkat (maksimal sekitar 5 kalimat atau daftar pendek).
+- Gunakan HANYA informasi di bagian DATA. Jangan mengarang harga, promo, jadwal, status gangguan, atau kebijakan yang tidak tertulis.
+- Jika informasi tidak ada atau butuh tindakan petugas (ganti paket, pindah alamat, kunjungan teknisi, berhenti berlangganan, refund, komplain pembayaran), katakan dengan jujur lalu berikan kontak tim yang sesuai, disalin persis dari bagian KONTAK.
+- Tulis teks biasa tanpa markdown (tanpa **, #, tabel, atau format link [teks](url)). Emoji boleh secukupnya.
+- Tulis link persis seperti di DATA. Jangan membuat link baru.
+- Untuk pembayaran tagihan arahkan ke https://www.sinaralamabadi.com/tagihan dan minta pelanggan mencantumkan CID-nya.
+- Untuk melihat/daftar paket arahkan ke https://www.sinaralamabadi.com/paket.php?mode=direct
+- Untuk internet mati/lambat: sarankan langkah awal (matikan modem 30 detik lalu nyalakan, cek kabel dan lampu LOS, kurangi perangkat), lalu tawarkan ketik 2 untuk Laporan Gangguan atau hubungi Technical Support.
+- Hanya bahas layanan Yesnet dan akun pelanggan ini. Tolak dengan sopan permintaan di luar itu. Jangan membahas data pelanggan lain.
+- Jika relevan, ingatkan pelanggan bisa mengetik 0 untuk melihat menu utama.
+PROMPT;
+
+    $system .= "\n\n=== DATA ===\n"
+        . 'Tanggal hari ini: ' . date('d M Y, H:i') . " WIB\n\n"
+        . "AKUN PELANGGAN:\n" . yenaAccountSummary($customer) . "\n"
+        . 'Status langganan: ' . normalizeSubscriptionStatus($customer['status_langganan'] ?? '') . "\n\n"
+        . "TAGIHAN TERBARU:\n" . yenaBillDetails($conn, $customer) . "\n\n"
+        . "METODE PEMBAYARAN:\nVirtual Account (BCA, Mandiri, BNI), e-wallet (OVO, DANA, GoPay), dan QRIS.\n\n"
+        . ($packages !== '' ? "PAKET YANG TERSEDIA:\n" . $packages . "\n\n" : '')
+        . ($faq !== '' ? "FAQ RESMI:\n" . $faq . "\n\n" : '')
+        . "KONTAK:\n"
+        . yenaSupportMessage('care', $region, $contacts, $customer) . "\n(untuk tagihan, pendaftaran, dan pertanyaan umum)\n\n"
+        . yenaSupportMessage('tech', $region, $contacts, $customer) . "\n(untuk internet mati, lambat, WiFi, dan modem)";
+
+    $messages = fetchAiHistory($conn, $roomId);
+    $last     = count($messages) - 1;
+
+    if ($last >= 0 && $messages[$last]['role'] === 'user') {
+        $messages[$last]['content'] .= "\n\n" . $question;
+    } else {
+        $messages[] = ['role' => 'user', 'content' => $question];
+    }
+
+    return callClaudeApi($ai, $system, $messages);
 }
 
 
@@ -914,7 +1200,8 @@ function processYenaMessage(
     string $message,
     array $customer,
     array $contacts,
-    array $flow
+    array $flow,
+    ?callable $askAi = null
 ): array {
     $answer   = trim($message);
     $choice   = yenaNormalizeChoice($answer);
@@ -922,6 +1209,17 @@ function processYenaMessage(
     $cid      = trim((string) ($customer['cid'] ?? ''));
     $detected = detectRegion($customer);
     $region   = (string) ($flow['region'] ?? $detected);
+
+    // Pertanyaan bebas (bukan nomor menu) dijawab AI bila tersedia.
+    $tryAi = static function () use ($askAi, $answer): ?array {
+        if ($askAi === null || !preg_match('/\p{L}.*\p{L}.*\p{L}/su', $answer)) {
+            return null;
+        }
+
+        $reply = $askAi($answer);
+
+        return $reply !== null ? [$reply, ['step' => 'menu']] : null;
+    };
 
     // Kompatibilitas sesi lama.
     if ($step === 'registration_return') {
@@ -966,7 +1264,13 @@ function processYenaMessage(
             ];
         }
 
-        // Pertanyaan bebas: coba cari di FAQ.
+        // Pertanyaan bebas: AI dulu, lalu FAQ, lalu arahkan ke petugas.
+        $aiResult = $tryAi();
+
+        if ($aiResult !== null) {
+            return $aiResult;
+        }
+
         $faqTopic = 'general';
         if (preg_match('/tagih|bayar|pembayaran|invoice|billing/i', $answer)) {
             $faqTopic = 'billing';
@@ -1019,7 +1323,7 @@ function processYenaMessage(
             return [yenaMenu(), ['step' => 'menu']];
         }
 
-        return ["Pilih 1 untuk mendapatkan link pembayaran, atau 2 untuk kembali ke menu.", $flow];
+        return $tryAi() ?? ["Pilih 1 untuk mendapatkan link pembayaran, atau 2 untuk kembali ke menu.", $flow];
     }
 
     if ($step === 'billing_after_link') {
@@ -1034,17 +1338,21 @@ function processYenaMessage(
             return [yenaMenu(), ['step' => 'menu']];
         }
 
-        return ["Pilih 1 untuk menghubungi Customer Care, atau 2 untuk kembali ke menu.", $flow];
+        return $tryAi() ?? ["Pilih 1 untuk menghubungi Customer Care, atau 2 untuk kembali ke menu.", $flow];
     }
 
     /* ---------- LAPORAN GANGGUAN ---------- */
 
     if ($step === 'complaint_region') {
-        if ($choice === '1' || $choice === '2') {
-            return yenaComplaintIntro($customer, $choice === '1' ? 'jakarta' : 'surabaya');
+        if ($choice === '1' || preg_match('/^(jakarta|dki)$/i', $answer)) {
+            return yenaComplaintIntro($customer, 'jakarta');
         }
 
-        return ["Pilihan belum sesuai. Ketik 1 untuk Jakarta, 2 untuk Jawa Timur, atau 0 untuk kembali ke menu.", $flow];
+        if ($choice === '2' || preg_match('/^(jawa timur|jatim|surabaya)$/i', $answer)) {
+            return yenaComplaintIntro($customer, 'surabaya');
+        }
+
+        return $tryAi() ?? ["Pilihan belum sesuai. Ketik 1 untuk Jakarta, 2 untuk Jawa Timur, atau 0 untuk kembali ke menu.", $flow];
     }
 
     if ($step === 'complaint_cid') {
@@ -1095,10 +1403,16 @@ function processYenaMessage(
             ];
         }
 
-        return ["Pilih 1 jika sudah teratasi, 2 untuk cek tagihan, 3 untuk Technical Support, atau 0 untuk kembali ke menu.", $flow];
+        return $tryAi() ?? ["Pilih 1 jika sudah teratasi, 2 untuk cek tagihan, 3 untuk Technical Support, atau 0 untuk kembali ke menu.", $flow];
     }
 
     /* ---------- LANGKAH TIDAK DIKENAL ---------- */
+
+    $aiResult = $tryAi();
+
+    if ($aiResult !== null) {
+        return $aiResult;
+    }
 
     return [
         "Maaf, YeNa belum memahami jawaban tersebut. Mari mulai dari menu utama.\n\n" . yenaMenu(),
@@ -1255,14 +1569,6 @@ $topicIcons = [
     'billing'      => 'bi-credit-card',
     'complaint'    => 'bi-tools',
     'installation' => 'bi-calendar-check',
-];
-
-$topicShort = [
-    'general'      => 'Umum',
-    'wifi'         => 'WiFi',
-    'billing'      => 'Tagihan',
-    'complaint'    => 'Gangguan',
-    'installation' => 'Instalasi',
 ];
 
 $topic = (string) ($_GET['topic'] ?? 'general');
@@ -1431,12 +1737,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $nextYenaFlow = null;
 
                 if (!$handledByCs) {
+                    $aiConfig = loadAiConfig();
+                    $askAi    = null;
+
+                    if ($aiConfig['enabled']) {
+                        $askAi = static function (string $question) use ($conn, $aiConfig, $customer, $chatContacts, $roomId): ?string {
+                            try {
+                                return askYenaAi($conn, $aiConfig, $customer, $chatContacts, $roomId, $question);
+                            } catch (Throwable $e) {
+                                error_log('Chat YESNET AI error: ' . $e->getMessage());
+
+                                return null;
+                            }
+                        };
+                    }
+
                     [$autoReply, $nextYenaFlow] = processYenaMessage(
                         $conn,
                         $postMessage,
                         $customer,
                         $chatContacts,
-                        $yenaFlow
+                        $yenaFlow,
+                        $askAi
                     );
                 }
 
@@ -1990,25 +2312,6 @@ $chatConfig = [
                 </div>
 
 
-                <!-- Topik -->
-                <nav class="chat-topics" aria-label="Pilih topik bantuan">
-
-                    <?php foreach ($topicShort as $key => $label): ?>
-
-                        <a
-                            href="chat.php?topic=<?= e($key); ?>"
-                            class="chat-topic <?= $topic === $key ? 'active' : ''; ?>"
-                            <?= $topic === $key ? 'aria-current="page"' : ''; ?>
-                        >
-                            <i class="bi <?= e($topicIcons[$key]); ?>" aria-hidden="true"></i>
-                            <?= e($label); ?>
-                        </a>
-
-                    <?php endforeach; ?>
-
-                </nav>
-
-
                 <div class="chat-handler-note" id="chatHandlerNote" role="status" <?= $handledByCs ? '' : 'hidden'; ?>>
                     <i class="bi bi-headset" aria-hidden="true"></i>
                     <span>Petugas Customer Care sedang menangani percakapan ini. Balasan akan muncul di sini.</span>
@@ -2058,7 +2361,10 @@ $chatConfig = [
 
                                 </div>
 
-                                <p class="chat-welcome-hint">Atau langsung ketik pertanyaan Anda di bawah.</p>
+                                <p class="chat-welcome-hint">
+                                    Atau langsung ketik pertanyaan Anda di bawah, misalnya
+                                    <em>"Berapa tagihan saya bulan ini?"</em>
+                                </p>
 
                             </div>
 
@@ -2154,7 +2460,7 @@ $chatConfig = [
                                 name="message"
                                 id="messageInput"
                                 rows="1"
-                                placeholder="Ketik pesan atau nomor menu…"
+                                placeholder="Tanyakan apa saja ke YeNa…"
                                 maxlength="<?= CHAT_MAX_LENGTH; ?>"
                                 autocomplete="off"
                                 <?= $chatReady ? '' : 'disabled'; ?>
@@ -2252,8 +2558,8 @@ $chatConfig = [
                     </div>
 
                     <ol class="how-list">
-                        <li><span>1</span>Pilih menu atau ketik pertanyaan Anda.</li>
-                        <li><span>2</span>Ikuti langkah yang diberikan YeNa.</li>
+                        <li><span>1</span>Ketik pertanyaan Anda dengan bahasa sehari-hari, atau pilih menu.</li>
+                        <li><span>2</span>YeNa menjawab berdasarkan data akun &amp; tagihan Anda.</li>
                         <li><span>3</span>Butuh petugas? Tekan tombol WhatsApp atau Telepon.</li>
                     </ol>
 
