@@ -1,6 +1,8 @@
 <?php
 
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 
 require_once "../config/auth.php";
 
@@ -16,6 +18,12 @@ mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 
 /*
+|--------------------------------------------------------------------------
+| PENGATURAN
+|--------------------------------------------------------------------------
+*/
+
+/*
  * Masa tampil chat untuk customer (dalam jam). 24 = 1 hari (rolling 24 jam).
  * Isi 0 untuk mematikan (chat tampil selamanya).
  */
@@ -29,12 +37,29 @@ const CHAT_RETENTION_HOURS = 24;
  */
 const CHAT_PURGE_OLD = false;
 
+/*
+ * false = YeNa langsung menampilkan data akun & tagihan (customer sudah login,
+ *         jadi identitasnya sudah terverifikasi). Lebih cepat & simpel.
+ * true  = customer diminta mengetik CID terlebih dahulu (alur lama).
+ */
+const YENA_ASK_CID = false;
+
+const CHAT_MAX_LENGTH = 2000;
+const CHAT_RATE_LIMIT_PER_MINUTE = 10;
+
+/* Link yang boleh dijadikan tombol di dalam pesan. Harus sama dengan pola di JavaScript. */
+const CHAT_LINK_PATTERN = '~(https://www\.sinaralamabadi\.com/(?:tagihan|paket\.php\?mode=direct)|https://wa\.me/[0-9]+(?:\?[A-Za-z0-9%._~=&+-]*)?|tel:\+?[0-9]+)~';
+
 $chatContacts = require __DIR__ . '/../config/chat_contacts.php';
+
+if (!is_array($chatContacts)) {
+    $chatContacts = [];
+}
 
 
 /*
 |--------------------------------------------------------------------------
-| HELPER
+| HELPER UMUM
 |--------------------------------------------------------------------------
 */
 
@@ -43,15 +68,46 @@ function e($value): string
     return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 }
 
+
+/**
+ * Info tampilan untuk link di dalam pesan (label tombol + ikon).
+ */
+function chatLinkInfo(string $url): array
+{
+    if (strpos($url, 'tel:') === 0) {
+        return [
+            'label'    => '+' . preg_replace('/\D+/', '', $url),
+            'icon'     => 'bi-telephone-fill',
+            'type'     => 'tel',
+            'external' => false,
+        ];
+    }
+
+    if (strpos($url, 'https://wa.me/') === 0) {
+        return ['label' => 'Chat WhatsApp', 'icon' => 'bi-whatsapp', 'type' => 'wa', 'external' => true];
+    }
+
+    if (strpos($url, '/tagihan') !== false) {
+        return ['label' => 'Buka Halaman Pembayaran', 'icon' => 'bi-credit-card-fill', 'type' => 'pay', 'external' => true];
+    }
+
+    return ['label' => 'Lihat Pilihan Paket', 'icon' => 'bi-box-seam-fill', 'type' => 'package', 'external' => true];
+}
+
+
+/**
+ * Mengubah teks pesan menjadi HTML aman. Link resmi ditampilkan sebagai tombol.
+ */
 function renderChatMessage(string $message): string
 {
-    $pattern = '~(https://www\.sinaralamabadi\.com/(?:tagihan|paket\.php\?mode=direct)|https://wa\.me/[0-9]+(?:\?[A-Za-z0-9%._~=&+-]*)?|tel:\+?[0-9]+)~';
-    $html = preg_replace_callback($pattern, static function (array $matches): string {
-        $url = $matches[0];
-        $safeUrl = e($url);
-        $target = strpos($url, 'tel:') === 0 ? '' : ' target="_blank" rel="noopener noreferrer"';
+    $html = preg_replace_callback(CHAT_LINK_PATTERN, static function (array $matches): string {
+        $url  = html_entity_decode($matches[0], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $info = chatLinkInfo($url);
+        $attr = $info['external'] ? ' target="_blank" rel="noopener noreferrer"' : '';
 
-        return '<a href="' . $safeUrl . '"' . $target . '>' . $safeUrl . '</a>';
+        return '<a class="msg-link msg-link--' . $info['type'] . '" href="' . e($url) . '"' . $attr . '>'
+            . '<i class="bi ' . $info['icon'] . '" aria-hidden="true"></i>'
+            . '<span>' . e($info['label']) . '</span></a>';
     }, e($message));
 
     return nl2br($html ?? e($message), false);
@@ -60,20 +116,49 @@ function renderChatMessage(string $message): string
 
 function tableExists(mysqli $conn, string $table): bool
 {
-    $table = $conn->real_escape_string($table);
-    $result = $conn->query("SHOW TABLES LIKE '{$table}'");
+    static $cache = [];
 
-    return $result && $result->num_rows > 0;
+    if (array_key_exists($table, $cache)) {
+        return $cache[$table];
+    }
+
+    $safe   = addcslashes($conn->real_escape_string($table), '%_');
+    $result = $conn->query("SHOW TABLES LIKE '{$safe}'");
+
+    return $cache[$table] = ($result && $result->num_rows > 0);
 }
 
 
 function columnExists(mysqli $conn, string $table, string $column): bool
 {
-    $table  = $conn->real_escape_string($table);
-    $column = $conn->real_escape_string($column);
-    $result = $conn->query("SHOW COLUMNS FROM `{$table}` LIKE '{$column}'");
+    static $cache = [];
+    $key = $table . '.' . $column;
 
-    return $result && $result->num_rows > 0;
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
+    }
+
+    if (!tableExists($conn, $table)) {
+        return $cache[$key] = false;
+    }
+
+    $safeTable  = str_replace('`', '', $table);
+    $safeColumn = addcslashes($conn->real_escape_string($column), '%_');
+    $result     = $conn->query("SHOW COLUMNS FROM `{$safeTable}` LIKE '{$safeColumn}'");
+
+    return $cache[$key] = ($result && $result->num_rows > 0);
+}
+
+
+function firstAvailableColumn(mysqli $conn, string $table, array $candidates): ?string
+{
+    foreach ($candidates as $candidate) {
+        if (columnExists($conn, $table, $candidate)) {
+            return $candidate;
+        }
+    }
+
+    return null;
 }
 
 
@@ -156,17 +241,24 @@ function jsonResponse(array $payload, int $status = 200): void
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store');
 
-    echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
 
     exit;
 }
 
 
+/** Hari ini: "14:05". Hari lain: "28 Nov, 14:05". */
 function formatWaktuChat($datetime): string
 {
     $time = strtotime((string) $datetime);
 
-    return $time ? date('d M Y, H:i', $time) : '';
+    if (!$time) {
+        return '';
+    }
+
+    return date('Y-m-d', $time) === date('Y-m-d')
+        ? date('H:i', $time)
+        : date('d M, H:i', $time);
 }
 
 
@@ -183,20 +275,35 @@ function senderLabel(string $senderType, int $senderId): string
 }
 
 
+function retentionLabel(): string
+{
+    $hours = (int) CHAT_RETENTION_HOURS;
+
+    if ($hours > 0 && $hours % 24 === 0) {
+        return ($hours / 24) . ' hari';
+    }
+
+    return $hours . ' jam';
+}
+
+
+function assetVersion(string $relativePath): int
+{
+    $file = __DIR__ . '/' . $relativePath;
+
+    return is_file($file) ? (int) filemtime($file) : 1;
+}
+
+
 /*
 |--------------------------------------------------------------------------
-| BALASAN OTOMATIS
-| Jawaban data akun dan alur menu diberikan YeNa; FAQ berasal dari tabel FAQ aktif.
+| FAQ OTOMATIS
 |--------------------------------------------------------------------------
 */
 
-/**
- * Mencari jawaban FAQ. Mengembalikan null bila tidak ada yang cocok.
- */
 function findAutoReply(mysqli $conn, string $message, string $topic): ?string
 {
     if (
-        !tableExists($conn, 'faq_auto_replies') ||
         !columnExists($conn, 'faq_auto_replies', 'keywords') ||
         !columnExists($conn, 'faq_auto_replies', 'answer') ||
         !columnExists($conn, 'faq_auto_replies', 'topic') ||
@@ -245,6 +352,7 @@ function findAutoReply(mysqli $conn, string $message, string $topic): ?string
         return null;
     }
 }
+
 
 /*
 |--------------------------------------------------------------------------
@@ -303,11 +411,9 @@ function roomHandledByCs(mysqli $conn, ?int $roomId): bool
         return false;
     }
 
-    if (columnExists($conn, 'chat_rooms', 'ai_mode')) {
-        $column = 'ai_mode';
-    } elseif (columnExists($conn, 'chat_rooms', 'assigned_to')) {
-        $column = 'assigned_to';
-    } else {
+    $column = firstAvailableColumn($conn, 'chat_rooms', ['ai_mode', 'assigned_to']);
+
+    if ($column === null) {
         return false;
     }
 
@@ -357,7 +463,12 @@ function fetchRoomMessages(
         $sql .= " AND topic = ? ";
     }
 
-    $sql .= " ORDER BY id ASC LIMIT " . (int) $limit;
+    // Riwayat awal: ambil N pesan TERBARU (bukan N pesan terlama), lalu urutkan naik.
+    if ($afterId === 0) {
+        $sql = "SELECT * FROM ({$sql} ORDER BY id DESC LIMIT " . (int) $limit . ") AS latest ORDER BY id ASC";
+    } else {
+        $sql .= " ORDER BY id ASC LIMIT " . (int) $limit;
+    }
 
     $stmt = $conn->prepare($sql);
 
@@ -432,9 +543,7 @@ function markCsMessagesRead(mysqli $conn, int $roomId): void
 }
 
 
-/**
- * Hapus permanen pesan yang melewati masa tampil (hanya bila CHAT_PURGE_OLD = true).
- */
+/** Hapus permanen pesan yang melewati masa tampil (hanya bila CHAT_PURGE_OLD = true). */
 function purgeOldChatMessages(mysqli $conn): void
 {
     if (!CHAT_PURGE_OLD || CHAT_RETENTION_HOURS <= 0) {
@@ -453,22 +562,27 @@ function purgeOldChatMessages(mysqli $conn): void
 }
 
 
-/** "24 jam" atau "1 hari" untuk teks informasi. */
-function retentionLabel(): string
+/** Waktu server database saat ini (agar jam pesan baru sama dengan jam di riwayat). */
+function databaseNow(mysqli $conn): string
 {
-    $hours = (int) CHAT_RETENTION_HOURS;
+    try {
+        $result = $conn->query('SELECT NOW() AS now');
+        $row    = $result ? $result->fetch_assoc() : null;
 
-    if ($hours > 0 && $hours % 24 === 0) {
-        return ($hours / 24) . ' hari';
+        if (!empty($row['now'])) {
+            return (string) $row['now'];
+        }
+    } catch (Throwable $e) {
+        error_log('Chat YESNET NOW() failed: ' . $e->getMessage());
     }
 
-    return $hours . ' jam';
+    return date('Y-m-d H:i:s');
 }
 
 
 /*
 |--------------------------------------------------------------------------
-| KONTAK WHATSAPP
+| KONTAK WHATSAPP / TELEPON
 |--------------------------------------------------------------------------
 */
 
@@ -476,7 +590,7 @@ function normalizeWaNumber(string $number): string
 {
     $digits = preg_replace('/\D+/', '', $number);
 
-    if ($digits === '') {
+    if ($digits === '' || $digits === null) {
         return '';
     }
 
@@ -512,58 +626,172 @@ function detectRegion(array $customer): string
     return preg_match('/jawa timur|jatim|surabaya/i', $text) ? 'surabaya' : '';
 }
 
-function firstAvailableColumn(mysqli $conn, string $table, array $candidates): ?string
+
+/**
+ * Nomor kontak untuk tombol halaman. Bila wilayah tidak terdeteksi,
+ * pakai nomor pertama yang tersedia agar tombol tetap muncul.
+ */
+function resolveContactNumber(array $contacts, string $region, string $kind): string
 {
-    foreach ($candidates as $candidate) {
-        if (columnExists($conn, $table, $candidate)) {
-            return $candidate;
+    $order = $region !== '' ? [$region, 'jakarta', 'surabaya'] : ['jakarta', 'surabaya'];
+
+    foreach (array_unique($order) as $contactRegion) {
+        $number = normalizeWaNumber((string) ($contacts[$contactRegion][$kind] ?? ''));
+
+        if ($number !== '') {
+            return $number;
         }
     }
 
-    return null;
+    return '';
 }
+
+
+function buildPageContact(array $contacts, string $region, string $kind, string $waText): array
+{
+    $number = resolveContactNumber($contacts, $region, $kind);
+
+    return [
+        'number' => $number,
+        'wa'     => $number !== '' ? 'https://wa.me/' . $number . '?text=' . rawurlencode($waText) : '',
+        'tel'    => $number !== '' ? 'tel:+' . $number : '',
+    ];
+}
+
+
+/*
+|--------------------------------------------------------------------------
+| YENA: ASISTEN VIRTUAL
+| Jawaban data akun dan alur menu diberikan YeNa; FAQ berasal dari tabel FAQ aktif.
+|--------------------------------------------------------------------------
+*/
+
+function yenaValue(string $value): string
+{
+    return $value !== '' ? $value : 'Tidak tersedia';
+}
+
 
 function formatYenaDate($value): string
 {
     $value = trim((string) $value);
+
     if ($value === '') {
         return 'Tidak tersedia';
     }
 
     $timestamp = strtotime($value);
+
     return $timestamp ? date('d M Y', $timestamp) : $value;
 }
 
+
+function yenaMenu(): string
+{
+    return "Silakan pilih menu (ketik angkanya atau tekan tombol di bawah):\n"
+        . "1️⃣ Cek Tagihan & Pembayaran\n"
+        . "2️⃣ Laporan Gangguan Internet\n"
+        . "3️⃣ Daftar Berlangganan Baru";
+}
+
+
+/**
+ * "1", "1.", "1)", "1️⃣" -> "1". "menu" / "kembali" / "batal" -> "0".
+ * Teks lain dikembalikan apa adanya.
+ */
+function yenaNormalizeChoice(string $answer): string
+{
+    $answer = trim($answer);
+
+    if (preg_match('/^(menu|menu utama|kembali|batal)$/iu', $answer)) {
+        return '0';
+    }
+
+    if (preg_match('/^([0-9])(?:\x{FE0F}?\x{20E3})?[.)]?$/u', $answer, $matches)) {
+        return $matches[1];
+    }
+
+    return $answer;
+}
+
+
+function yenaSupportMessage(string $team, string $region, array $contacts, array $customer): string
+{
+    $teamLabel = $team === 'tech' ? 'Technical Support' : 'Customer Care';
+    $cid       = trim((string) ($customer['cid'] ?? ''));
+
+    $waText = 'Halo ' . $teamLabel . ' Yesnet, saya ' . (string) ($customer['nama'] ?? 'pelanggan');
+    if ($cid !== '') {
+        $waText .= ' (CID ' . $cid . ')';
+    }
+    $waText .= ', mohon bantuannya.';
+
+    $regions      = $region !== '' ? [$region] : ['jakarta', 'surabaya'];
+    $regionLabels = ['jakarta' => 'Jakarta', 'surabaya' => 'Jawa Timur'];
+    $links        = [];
+
+    foreach ($regions as $contactRegion) {
+        $number = normalizeWaNumber((string) ($contacts[$contactRegion][$team] ?? ''));
+
+        if ($number === '') {
+            continue;
+        }
+
+        $label   = $regionLabels[$contactRegion] ?? $contactRegion;
+        $links[] = 'WhatsApp ' . $label . ': https://wa.me/' . $number . '?text=' . rawurlencode($waText);
+        $links[] = 'Telepon ' . $label . ': tel:+' . $number;
+    }
+
+    if ($links === []) {
+        return '📞 ' . $teamLabel . ":\nNomor kontak belum tersedia. Silakan hubungi administrator website.";
+    }
+
+    return '📞 Hubungi ' . $teamLabel . ":\n" . implode("\n", $links);
+}
+
+
+function yenaAccountSummary(array $customer): string
+{
+    $name    = trim((string) ($customer['nama'] ?? $customer['name'] ?? ''));
+    $cid     = trim((string) ($customer['cid'] ?? ''));
+    $package = trim((string) ($customer['chat_paket'] ?? $customer['nama_paket'] ?? ''));
+    $address = trim((string) ($customer['alamat'] ?? $customer['address'] ?? ''));
+
+    return '👤 Nama: ' . yenaValue($name)
+        . "\n🆔 CID: " . yenaValue($cid)
+        . "\n📦 Paket: " . yenaValue($package)
+        . "\n📍 Alamat: " . yenaValue($address);
+}
+
+
 function getCustomerBill(mysqli $conn, int $customerId): ?array
 {
-    if (
-        !tableExists($conn, 'tagihan') ||
-        !columnExists($conn, 'tagihan', 'id_customer')
-    ) {
+    if (!columnExists($conn, 'tagihan', 'id_customer')) {
         return null;
     }
 
-    $order = '';
+    $orders = [];
+
     if (columnExists($conn, 'tagihan', 'status')) {
-        $order = "CASE WHEN LOWER(status) IN ('unpaid', 'pending', 'overdue', 'belum bayar', 'belum dibayar', 'terlambat') THEN 0 ELSE 1 END";
+        $orders[] = "CASE WHEN LOWER(status) IN ('unpaid', 'pending', 'overdue', 'belum bayar', 'belum dibayar', 'terlambat') THEN 0 ELSE 1 END";
     }
 
     $dueColumn = firstAvailableColumn($conn, 'tagihan', ['jatuh_tempo', 'tanggal_jatuh_tempo']);
-    $orders = [];
-    if ($order !== '') {
-        $orders[] = $order;
-    }
+
     if ($dueColumn !== null) {
         $orders[] = "`{$dueColumn}` ASC";
     }
+
     if (columnExists($conn, 'tagihan', 'id')) {
         $orders[] = 'id DESC';
     }
 
     $sql = 'SELECT * FROM tagihan WHERE id_customer = ?';
+
     if ($orders !== []) {
         $sql .= ' ORDER BY ' . implode(', ', $orders);
     }
+
     $sql .= ' LIMIT 1';
 
     $stmt = $conn->prepare($sql);
@@ -575,48 +803,112 @@ function getCustomerBill(mysqli $conn, int $customerId): ?array
     return $rows[0] ?? null;
 }
 
-function yenaSupportMessage(
+
+function yenaBillReply(mysqli $conn, array $customer): string
+{
+    try {
+        $bill = getCustomerBill($conn, (int) ($customer['id'] ?? 0));
+    } catch (Throwable $e) {
+        error_log('Chat YESNET bill query failed: ' . $e->getMessage());
+        $bill = null;
+    }
+
+    if ($bill === null) {
+        $billText = "🧾 Belum ada data tagihan untuk akun Anda.";
+    } else {
+        $amount = $bill['jumlah'] ?? $bill['total'] ?? $bill['nominal'] ?? $bill['amount'] ?? null;
+
+        $period = trim((string) ($bill['periode'] ?? ''));
+        if ($period === '' && isset($bill['periode_bulan'], $bill['periode_tahun'])) {
+            $period = trim((string) $bill['periode_bulan'] . ' ' . (string) $bill['periode_tahun']);
+        } elseif ($period === '' && isset($bill['periode_bulan'])) {
+            $period = trim((string) $bill['periode_bulan']);
+        }
+
+        $statusLabels = [
+            'paid'          => 'Lunas ✅',
+            'lunas'         => 'Lunas ✅',
+            'pending'       => 'Menunggu pembayaran',
+            'unpaid'        => 'Belum dibayar',
+            'belum bayar'   => 'Belum dibayar',
+            'belum dibayar' => 'Belum dibayar',
+            'overdue'       => 'Terlambat ⚠️',
+            'terlambat'     => 'Terlambat ⚠️',
+        ];
+        $status = trim((string) ($bill['status'] ?? ''));
+        if ($status !== '') {
+            $status = $statusLabels[strtolower($status)] ?? $status;
+        }
+
+        $billText = '🧾 Periode: ' . yenaValue($period)
+            . "\n💰 Total: " . (is_numeric($amount) ? 'Rp ' . number_format((float) $amount, 0, ',', '.') : 'Tidak tersedia')
+            . "\n📅 Jatuh tempo: " . formatYenaDate($bill['jatuh_tempo'] ?? $bill['tanggal_jatuh_tempo'] ?? '')
+            . "\n📌 Status: " . yenaValue($status);
+    }
+
+    return "Berikut ringkasan akun dan tagihan Anda:\n\n"
+        . yenaAccountSummary($customer)
+        . "\n\n" . $billText
+        . "\n\nPembayaran bisa melalui Virtual Account (BCA, Mandiri, BNI), e-wallet (OVO, DANA, GoPay), atau QRIS."
+        . "\n\nIngin link pembayaran?\n1. Ya, kirim link pembayaran\n2. Tidak, kembali ke menu";
+}
+
+
+function yenaComplaintIntro(array $customer, string $region): array
+{
+    if (YENA_ASK_CID) {
+        return [
+            "Masukkan CID (Nomor Pelanggan) Anda untuk melanjutkan laporan.\nKetik 0 untuk kembali ke menu.",
+            ['step' => 'complaint_cid', 'region' => $region],
+        ];
+    }
+
+    return [
+        "Baik, kami bantu laporan gangguan Anda.\n\n"
+            . yenaAccountSummary($customer)
+            . "\n\nCeritakan singkat gangguan yang Anda alami.\nContoh: \"Internet mati sejak pagi, lampu LOS di modem merah.\"",
+        ['step' => 'complaint_description', 'region' => $region],
+    ];
+}
+
+
+/**
+ * Memeriksa CID yang diketik customer (hanya dipakai bila YENA_ASK_CID = true).
+ * Mengembalikan balasan bila CID bermasalah, atau null bila CID cocok.
+ */
+function yenaCheckCid(
+    string $input,
+    string $cid,
     string $team,
-    string $kind,
     string $region,
     array $contacts,
-    array $customer
-): string {
-    $teamLabel = $team === 'tech' ? 'Technical Support' : 'Customer Care';
-    $message = 'Untuk pertanyaan ini, silakan hubungi ' . $teamLabel . '.';
-    $cid = trim((string) ($customer['cid'] ?? ''));
-    $waText = 'Halo ' . $teamLabel . ' Yesnet, saya ' . (string) ($customer['nama'] ?? 'pelanggan');
-    if ($cid !== '') {
-        $waText .= ' (CID ' . $cid . ')';
-    }
-    $waText .= ', mohon bantuannya.';
-
-    $regions = $region !== '' ? [$region] : ['jakarta', 'surabaya'];
-    $regionLabels = ['jakarta' => 'Jakarta', 'surabaya' => 'Jawa Timur'];
-    $links = [];
-    foreach ($regions as $contactRegion) {
-        $number = normalizeWaNumber((string) ($contacts[$contactRegion][$kind] ?? ''));
-        if ($number === '') {
-            continue;
-        }
-        $label = $regionLabels[$contactRegion] ?? $contactRegion;
-        $links[] = 'WhatsApp ' . $label . ': https://wa.me/' . $number . '?text=' . rawurlencode($waText);
-        $links[] = 'Telepon ' . $label . ': tel:+' . $number;
+    array $customer,
+    array $flow
+): ?array {
+    if (!preg_match('/^[A-Za-z0-9_-]{3,50}$/', $input)) {
+        return ["Format CID tidak valid (3–50 karakter, huruf/angka). Coba lagi, atau ketik 0 untuk kembali ke menu.", $flow];
     }
 
-    return $links === []
-        ? $message . "\nNomor kontak belum dikonfigurasi. Silakan hubungi administrator website."
-        : $message . "\n" . implode("\n", $links);
+    if ($cid === '') {
+        return [
+            "CID belum tercatat pada akun Anda. Petugas kami dapat membantu memeriksanya.\n\n"
+                . yenaSupportMessage($team, $region, $contacts, $customer)
+                . "\n\n" . yenaMenu(),
+            ['step' => 'menu'],
+        ];
+    }
+
+    if (strcasecmp($input, $cid) !== 0) {
+        return ["CID tidak cocok dengan akun yang sedang login. Periksa kembali lalu kirim ulang, atau ketik 0 untuk kembali ke menu.", $flow];
+    }
+
+    return null;
 }
 
-function yenaMenu(): string
-{
-    return "Silakan pilih menu:\n"
-        . "1️⃣ Cek Tagihan & Pembayaran\n"
-        . "2️⃣ Laporan Gangguan Internet\n"
-        . "3️⃣ Daftar Berlangganan Baru";
-}
 
+/**
+ * Memproses pesan customer dan mengembalikan [balasan, flow berikutnya].
+ */
 function processYenaMessage(
     mysqli $conn,
     string $message,
@@ -624,42 +916,57 @@ function processYenaMessage(
     array $contacts,
     array $flow
 ): array {
-    $answer = trim($message);
-    $choice = trim($answer);
-    $step = (string) ($flow['step'] ?? 'menu');
-    $nextFlow = $flow;
-    $customerId = (int) ($customer['id'] ?? 0);
-    $cid = trim((string) ($customer['cid'] ?? ''));
-    $region = (string) ($flow['region'] ?? detectRegion($customer));
-    $accountName = trim((string) ($customer['nama'] ?? $customer['name'] ?? ''));
-    $address = trim((string) ($customer['alamat'] ?? $customer['address'] ?? ''));
+    $answer   = trim($message);
+    $choice   = yenaNormalizeChoice($answer);
+    $step     = (string) ($flow['step'] ?? 'menu');
+    $cid      = trim((string) ($customer['cid'] ?? ''));
+    $detected = detectRegion($customer);
+    $region   = (string) ($flow['region'] ?? $detected);
+
+    // Kompatibilitas sesi lama.
+    if ($step === 'registration_return') {
+        $step = 'menu';
+    }
 
     if ($choice === '0') {
         return [yenaMenu(), ['step' => 'menu']];
     }
 
+    /* ---------- MENU UTAMA ---------- */
+
     if ($step === 'menu') {
+
         if ($choice === '1') {
-            return [
-                'Silakan masukkan Nomor Pelanggan (CID) Anda.',
-                ['step' => 'billing_cid'],
-            ];
+            if (YENA_ASK_CID) {
+                return ["Masukkan CID (Nomor Pelanggan) Anda.\nKetik 0 untuk kembali ke menu.", ['step' => 'billing_cid']];
+            }
+
+            return [yenaBillReply($conn, $customer), ['step' => 'billing_payment_choice']];
         }
+
         if ($choice === '2') {
-            return [
-                "Pilih lokasi Anda:\n1. Jakarta\n2. Jawa Timur\n(Ketik 0 untuk kembali ke menu utama.)",
-                ['step' => 'complaint_region'],
-            ];
+            if ($detected === '') {
+                return [
+                    "Di mana lokasi Anda?\n1. Jakarta\n2. Jawa Timur\n\nKetik 0 untuk kembali ke menu.",
+                    ['step' => 'complaint_region'],
+                ];
+            }
+
+            return yenaComplaintIntro($customer, $detected);
         }
+
         if ($choice === '3') {
-            $careReply = yenaSupportMessage('care', 'care', detectRegion($customer), $contacts, $customer);
             return [
-                "Terima kasih atas minat Anda berlangganan Yesnet. Silakan lihat pilihan paket dan lanjutkan pendaftaran melalui https://www.sinaralamabadi.com/paket.php?mode=direct atau hubungi Customer Care.\n"
-                    . $careReply . "\n\nKetik 1 untuk kembali ke menu utama.",
-                ['step' => 'registration_return'],
+                "Terima kasih atas minat Anda berlangganan Yesnet! 🎉\n"
+                    . "Lihat pilihan paket dan daftar langsung di sini:\n"
+                    . "https://www.sinaralamabadi.com/paket.php?mode=direct\n\n"
+                    . "Ingin bertanya dulu? " . yenaSupportMessage('care', $detected, $contacts, $customer)
+                    . "\n\n" . yenaMenu(),
+                ['step' => 'menu'],
             ];
         }
 
+        // Pertanyaan bebas: coba cari di FAQ.
         $faqTopic = 'general';
         if (preg_match('/tagih|bayar|pembayaran|invoice|billing/i', $answer)) {
             $faqTopic = 'billing';
@@ -668,198 +975,133 @@ function processYenaMessage(
         } elseif (preg_match('/pasang|instal|daftar|berlangganan/i', $answer)) {
             $faqTopic = 'installation';
         }
+
         $faqReply = findAutoReply($conn, $answer, $faqTopic);
+
         if ($faqReply !== null) {
             return [$faqReply . "\n\n" . yenaMenu(), ['step' => 'menu']];
         }
 
         $isTech = preg_match('/wifi|internet|koneksi|gangguan|modem|jaringan|lambat|lemot|putus/i', $answer) === 1;
-        $support = yenaSupportMessage(
-            $isTech ? 'tech' : 'care',
-            $isTech ? 'tech' : 'care',
-            detectRegion($customer),
-            $contacts,
-            $customer
-        );
+
         return [
-            "Maaf, YeNa belum memiliki informasi yang cukup untuk menjawab pertanyaan tersebut. Petugas kami dapat membantu Anda.\n"
-                . $support . "\n\n" . yenaMenu(),
+            "Maaf, YeNa belum bisa menjawab pertanyaan tersebut. Petugas kami siap membantu Anda.\n\n"
+                . yenaSupportMessage($isTech ? 'tech' : 'care', $detected, $contacts, $customer)
+                . "\n\n" . yenaMenu(),
             ['step' => 'menu'],
         ];
     }
 
+    /* ---------- TAGIHAN ---------- */
+
     if ($step === 'billing_cid') {
-        if (!preg_match('/^[A-Za-z0-9_-]{3,50}$/', $choice)) {
-            return ['Format CID tidak valid. Masukkan CID Anda (3–50 karakter) atau ketik 0 untuk kembali ke menu utama.', $nextFlow];
-        }
-        if ($cid === '') {
-            return [
-                "CID belum tersedia pada akun Anda. Customer Care dapat membantu memeriksa data pelanggan.\n"
-                    . yenaSupportMessage('care', 'care', detectRegion($customer), $contacts, $customer),
-                ['step' => 'menu'],
-            ];
-        }
-        if (strcasecmp($choice, $cid) !== 0) {
-            return [
-                "CID tidak sesuai dengan akun yang sedang Anda gunakan. Periksa kembali CID dan masukkan lagi, atau ketik 0 untuk kembali ke menu utama.\n"
-                    . yenaSupportMessage('care', 'care', detectRegion($customer), $contacts, $customer),
-                $nextFlow,
-            ];
+        $problem = yenaCheckCid($answer, $cid, 'care', $detected, $contacts, $customer, $flow);
+
+        if ($problem !== null) {
+            return $problem;
         }
 
-        $bill = getCustomerBill($conn, $customerId);
-        $amount = $bill['jumlah'] ?? $bill['total'] ?? $bill['nominal'] ?? $bill['amount'] ?? null;
-        $period = trim((string) ($bill['periode'] ?? ''));
-        if ($period === '' && isset($bill['periode_bulan'], $bill['periode_tahun'])) {
-            $period = trim((string) $bill['periode_bulan'] . ' ' . (string) $bill['periode_tahun']);
-        } elseif ($period === '' && isset($bill['periode_bulan'])) {
-            $period = trim((string) $bill['periode_bulan']);
-        }
-        $status = trim((string) ($bill['status'] ?? ''));
-        $statusLabels = [
-            'paid' => 'Lunas',
-            'lunas' => 'Lunas',
-            'pending' => 'Menunggu pembayaran',
-            'unpaid' => 'Belum dibayar',
-            'belum bayar' => 'Belum dibayar',
-            'belum dibayar' => 'Belum dibayar',
-            'overdue' => 'Terlambat',
-            'terlambat' => 'Terlambat',
-        ];
-        if ($status !== '') {
-            $status = $statusLabels[strtolower($status)] ?? $status;
-        }
-
-        $packageName = trim((string) ($customer['chat_paket'] ?? $customer['nama_paket'] ?? ''));
-        $billText = $bill === null
-            ? "Periode Tagihan: Tidak ada data tagihan\nTotal Tagihan: Tidak tersedia\nJatuh Tempo: Tidak tersedia\nStatus Pembayaran: Tidak tersedia"
-            : 'Periode Tagihan: ' . ($period !== '' ? $period : 'Tidak tersedia')
-                . "\nTotal Tagihan: " . (is_numeric($amount) ? 'Rp ' . number_format((float) $amount, 0, ',', '.') : 'Tidak tersedia')
-                . "\nJatuh Tempo: " . formatYenaDate($bill['jatuh_tempo'] ?? $bill['tanggal_jatuh_tempo'] ?? '')
-                . "\nStatus Pembayaran: " . ($status !== '' ? $status : 'Tidak tersedia');
-
-        return [
-            "Berikut data pelanggan Anda:\n"
-                . 'Nama Akun: ' . ($accountName !== '' ? $accountName : 'Tidak tersedia')
-                . "\nCID: " . $cid
-                . "\nPaket Layanan: " . ($packageName !== '' ? $packageName : 'Tidak tersedia')
-                . "\nAlamat: " . ($address !== '' ? $address : 'Tidak tersedia')
-                . "\n" . $billText
-                . "\n\nMetode pembayaran: Virtual Account (BCA, Mandiri, BNI), E-Wallet (OVO, DANA, GoPay), dan QRIS."
-                . "\n\nApakah Anda ingin mendapatkan link pembayaran?\n1. Ya, kirim link pembayaran.\n2. Tidak, kembali ke menu utama.",
-            ['step' => 'billing_payment_choice'],
-        ];
+        return [yenaBillReply($conn, $customer), ['step' => 'billing_payment_choice']];
     }
 
     if ($step === 'billing_payment_choice') {
         if ($choice === '1') {
             return [
-                "Silakan buka link pembayaran: https://www.sinaralamabadi.com/tagihan\nCantumkan CID Anda pada halaman pembayaran agar tagihan dapat dikenali.\n\n1. Hubungkan dengan CS.\n2. Kembali ke menu utama.",
+                "Silakan lakukan pembayaran melalui link berikut:\n"
+                    . "https://www.sinaralamabadi.com/tagihan\n\n"
+                    . "💡 Cantumkan CID Anda" . ($cid !== '' ? " ({$cid})" : '') . " agar pembayaran langsung dikenali.\n\n"
+                    . "Ada lagi yang bisa dibantu?\n1. Hubungkan dengan Customer Care\n2. Kembali ke menu",
                 ['step' => 'billing_after_link'],
             ];
         }
+
         if ($choice === '2') {
             return [yenaMenu(), ['step' => 'menu']];
         }
-        return ['Silakan pilih 1 untuk mendapatkan link pembayaran atau 2 untuk kembali ke menu utama.', $nextFlow];
+
+        return ["Pilih 1 untuk mendapatkan link pembayaran, atau 2 untuk kembali ke menu.", $flow];
     }
 
     if ($step === 'billing_after_link') {
         if ($choice === '1') {
             return [
-                yenaSupportMessage('care', 'care', detectRegion($customer), $contacts, $customer),
+                yenaSupportMessage('care', $detected, $contacts, $customer) . "\n\n" . yenaMenu(),
                 ['step' => 'menu'],
             ];
         }
+
         if ($choice === '2') {
             return [yenaMenu(), ['step' => 'menu']];
         }
-        return ['Silakan pilih 1 untuk menghubungi Customer Care atau 2 untuk kembali ke menu utama.', $nextFlow];
+
+        return ["Pilih 1 untuk menghubungi Customer Care, atau 2 untuk kembali ke menu.", $flow];
     }
+
+    /* ---------- LAPORAN GANGGUAN ---------- */
 
     if ($step === 'complaint_region') {
         if ($choice === '1' || $choice === '2') {
-            $region = $choice === '1' ? 'jakarta' : 'surabaya';
-            return [
-                'Silakan masukkan CID atau Nomor Pelanggan Anda (ketik 0 untuk kembali ke menu utama).',
-                ['step' => 'complaint_cid', 'region' => $region],
-            ];
+            return yenaComplaintIntro($customer, $choice === '1' ? 'jakarta' : 'surabaya');
         }
-        return ['Pilihan lokasi tidak valid. Pilih 1 untuk Jakarta, 2 untuk Jawa Timur, atau 0 untuk kembali ke menu utama.', $nextFlow];
+
+        return ["Pilihan belum sesuai. Ketik 1 untuk Jakarta, 2 untuk Jawa Timur, atau 0 untuk kembali ke menu.", $flow];
     }
 
     if ($step === 'complaint_cid') {
-        if (!preg_match('/^[A-Za-z0-9_-]{3,50}$/', $choice)) {
-            return ['Format CID tidak valid. Masukkan CID Anda atau ketik 0 untuk kembali ke menu utama.', $nextFlow];
-        }
-        if ($cid === '') {
-            return [
-                "CID belum tersedia pada akun Anda. Technical Support dapat membantu memeriksa data pelanggan.\n"
-                    . yenaSupportMessage('tech', 'tech', $region, $contacts, $customer),
-                ['step' => 'menu'],
-            ];
-        }
-        if (strcasecmp($choice, $cid) !== 0) {
-            return [
-                "CID tidak sesuai dengan akun yang sedang Anda gunakan. Periksa kembali CID dan masukkan lagi, atau ketik 0 untuk kembali ke menu utama.\n"
-                    . yenaSupportMessage('tech', 'tech', $region, $contacts, $customer),
-                $nextFlow,
-            ];
+        $problem = yenaCheckCid($answer, $cid, 'tech', $region, $contacts, $customer, $flow);
+
+        if ($problem !== null) {
+            return $problem;
         }
 
-        $packageName = trim((string) ($customer['chat_paket'] ?? $customer['nama_paket'] ?? ''));
         return [
-            "Data pelanggan:\n"
-                . 'Nama Akun: ' . ($accountName !== '' ? $accountName : 'Tidak tersedia')
-                . "\nCID: " . $cid
-                . "\nPaket Layanan: " . ($packageName !== '' ? $packageName : 'Tidak tersedia')
-                . "\nAlamat: " . ($address !== '' ? $address : 'Tidak tersedia')
-                . "\n\nSilakan jelaskan keluhan atau gangguan internet yang Anda alami.",
+            "Data pelanggan:\n\n" . yenaAccountSummary($customer)
+                . "\n\nCeritakan singkat gangguan yang Anda alami.",
             ['step' => 'complaint_description', 'region' => $region],
         ];
     }
 
     if ($step === 'complaint_description') {
         return [
-            "Terima kasih, keluhan Anda telah dicatat dalam percakapan ini. Coba panduan penanganan awal berikut:\n"
-                . "1. Restart modem untuk mengatasi masalah konektivitas.\n"
-                . "2. Periksa jumlah perangkat yang terhubung karena terlalu banyak perangkat dapat memperlambat koneksi.\n"
-                . "3. Periksa pembayaran agar layanan tidak terisolir.\n\n"
-                . "Apakah masalah sudah teratasi?\n1. Ya, masalah sudah teratasi.\n2. Cek Billing.\n3. Belum teratasi, mohon menunggu tim kami menghubungi Anda.",
+            "Terima kasih, keluhan Anda sudah kami catat. 🙏\n\n"
+                . "Sambil menunggu, coba langkah berikut:\n"
+                . "1. Matikan modem selama 30 detik, lalu nyalakan kembali.\n"
+                . "2. Kurangi jumlah perangkat yang terhubung.\n"
+                . "3. Pastikan tagihan sudah dibayar agar layanan tidak terisolir.\n\n"
+                . "Apakah masalahnya sudah teratasi?\n"
+                . "1. Ya, sudah teratasi\n"
+                . "2. Cek tagihan\n"
+                . "3. Belum, hubungkan ke Technical Support",
             ['step' => 'complaint_resolution', 'region' => $region],
         ];
     }
 
     if ($step === 'complaint_resolution') {
         if ($choice === '1') {
-            return ["Senang mendengar masalah Anda sudah teratasi.\n\n" . yenaMenu(), ['step' => 'menu']];
+            return ["Syukurlah, senang mendengarnya! 😊\n\n" . yenaMenu(), ['step' => 'menu']];
         }
+
         if ($choice === '2') {
-            return [
-                "Silakan cek tagihan melalui https://www.sinaralamabadi.com/tagihan\nCantumkan CID Anda pada halaman pembayaran.\n\n1. Hubungkan dengan CS.\n2. Kembali ke menu utama.",
-                ['step' => 'billing_after_link'],
-            ];
+            return [yenaBillReply($conn, $customer), ['step' => 'billing_payment_choice']];
         }
+
         if ($choice === '3') {
             return [
-                "Keluhan Anda tersimpan dalam percakapan ini. Mohon menunggu tim Technical Support menghubungi Anda. Untuk bantuan langsung, hubungi petugas melalui kontak berikut.\n"
-                    . yenaSupportMessage('tech', 'tech', $region, $contacts, $customer)
+                "Keluhan Anda sudah tersimpan. Tim Technical Support akan menghubungi Anda. "
+                    . "Untuk bantuan lebih cepat, silakan hubungi langsung:\n\n"
+                    . yenaSupportMessage('tech', $region, $contacts, $customer)
                     . "\n\n" . yenaMenu(),
                 ['step' => 'menu'],
             ];
         }
-        return ['Pilihan tidak valid. Pilih 1 jika sudah teratasi, 2 untuk cek billing, 3 untuk Technical Support, atau 0 untuk kembali ke menu utama.', $nextFlow];
+
+        return ["Pilih 1 jika sudah teratasi, 2 untuk cek tagihan, 3 untuk Technical Support, atau 0 untuk kembali ke menu.", $flow];
     }
 
-    if ($step === 'registration_return' && $choice === '1') {
-        return [yenaMenu(), ['step' => 'menu']];
-    }
+    /* ---------- LANGKAH TIDAK DIKENAL ---------- */
 
     return [
-        "Maaf, YeNa belum dapat memahami jawaban tersebut. Silakan hubungi tim yang sesuai:\n"
-            . yenaSupportMessage('care', 'care', detectRegion($customer), $contacts, $customer)
-            . "\n" . yenaSupportMessage('tech', 'tech', detectRegion($customer), $contacts, $customer)
-            . "\n\n" . yenaMenu(),
+        "Maaf, YeNa belum memahami jawaban tersebut. Mari mulai dari menu utama.\n\n" . yenaMenu(),
         ['step' => 'menu'],
     ];
 }
@@ -898,10 +1140,10 @@ $csrfToken = $_SESSION['csrf_chat'];
 |--------------------------------------------------------------------------
 */
 
-$customer = null;
-$customerId = 0;
-$statusLangganan = 'belum_berlangganan';
-$totalGangguan = 0;
+$customer            = null;
+$customerId          = 0;
+$statusLangganan     = 'belum_berlangganan';
+$totalGangguan       = 0;
 $unreadNotifications = 0;
 
 
@@ -923,15 +1165,15 @@ if (!columnExists($conn, 'customers', 'user_id')) {
 }
 
 try {
-    $customerJoin = '';
+    $customerJoin          = '';
     $customerPackageSelect = 'NULL AS chat_paket';
+
     if (
-        tableExists($conn, 'paket_wifi') &&
         columnExists($conn, 'customers', 'paket_id') &&
         columnExists($conn, 'paket_wifi', 'id') &&
         columnExists($conn, 'paket_wifi', 'nama_paket')
     ) {
-        $customerJoin = 'LEFT JOIN paket_wifi p ON p.id = c.paket_id';
+        $customerJoin          = 'LEFT JOIN paket_wifi p ON p.id = c.paket_id';
         $customerPackageSelect = 'p.nama_paket AS chat_paket';
     }
 
@@ -987,9 +1229,10 @@ if ($nama === '') {
     $nama = 'Customer';
 }
 
+$firstName       = (string) (preg_split('/\s+/u', $nama)[0] ?? $nama);
+$customerCid     = trim((string) ($customer['cid'] ?? ''));
 $statusLangganan = normalizeSubscriptionStatus($customer['status_langganan'] ?? '');
-
-$avatar = strtoupper(substr($nama, 0, 1));
+$avatar          = mb_strtoupper(mb_substr($nama, 0, 1, 'UTF-8'), 'UTF-8');
 
 
 /*
@@ -1003,7 +1246,7 @@ $topicLabels = [
     'wifi'         => 'Bantuan WiFi',
     'billing'      => 'Tagihan',
     'complaint'    => 'Gangguan Internet',
-    'installation' => 'Instalasi'
+    'installation' => 'Instalasi',
 ];
 
 $topicIcons = [
@@ -1011,7 +1254,7 @@ $topicIcons = [
     'wifi'         => 'bi-wifi',
     'billing'      => 'bi-credit-card',
     'complaint'    => 'bi-tools',
-    'installation' => 'bi-calendar-check'
+    'installation' => 'bi-calendar-check',
 ];
 
 $topicShort = [
@@ -1019,7 +1262,7 @@ $topicShort = [
     'wifi'         => 'WiFi',
     'billing'      => 'Tagihan',
     'complaint'    => 'Gangguan',
-    'installation' => 'Instalasi'
+    'installation' => 'Instalasi',
 ];
 
 $topic = (string) ($_GET['topic'] ?? 'general');
@@ -1029,7 +1272,6 @@ if (!isset($topicLabels[$topic])) {
 }
 
 $topicLabel = $topicLabels[$topic];
-$topicIcon  = $topicIcons[$topic];
 
 
 /*
@@ -1041,8 +1283,6 @@ $topicIcon  = $topicIcons[$topic];
 */
 
 $chatReady =
-    tableExists($conn, 'chat_rooms') &&
-    tableExists($conn, 'chat_messages') &&
     columnExists($conn, 'chat_rooms', 'id_customer') &&
     columnExists($conn, 'chat_rooms', 'status') &&
     columnExists($conn, 'chat_messages', 'id_room') &&
@@ -1050,8 +1290,7 @@ $chatReady =
     columnExists($conn, 'chat_messages', 'sender_id') &&
     columnExists($conn, 'chat_messages', 'message');
 
-$hasTopic = $chatReady && columnExists($conn, 'chat_messages', 'topic');
-
+$hasTopic         = $chatReady && columnExists($conn, 'chat_messages', 'topic');
 $hasLastMessageAt = $chatReady && columnExists($conn, 'chat_rooms', 'last_message_at');
 
 // Pembersihan berkala (sekitar 1 dari 20 kunjungan) agar tidak membebani server.
@@ -1068,12 +1307,17 @@ if ($chatReady && CHAT_PURGE_OLD && !isset($_GET['poll']) && mt_rand(1, 20) === 
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['poll'])) {
 
+    $pollFlowStep = (string) ($_SESSION['yena_chat_flow']['step'] ?? 'menu');
+
+    // Lepas kunci sesi agar polling tidak menghambat pengiriman pesan.
+    session_write_close();
+
     if (!$chatReady) {
-        jsonResponse(['messages' => [], 'handled_by_cs' => false]);
+        jsonResponse(['messages' => [], 'handled_by_cs' => false, 'flow_step' => $pollFlowStep]);
     }
 
-    $afterId = max(0, (int) ($_GET['after'] ?? 0));
-    $pollMessages = [];
+    $afterId         = max(0, (int) ($_GET['after'] ?? 0));
+    $pollMessages    = [];
     $pollHandledByCs = false;
 
     try {
@@ -1089,10 +1333,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['poll'])) {
                     'id'         => (int) $row['id'],
                     'sender'     => (string) $row['sender_type'],
                     'label'      => senderLabel((string) $row['sender_type'], (int) $row['sender_id']),
-                    'is_auto'    => (string) $row['sender_type'] !== 'customer'
-                                    && (int) $row['sender_id'] === 0,
+                    'is_auto'    => (string) $row['sender_type'] !== 'customer' && (int) $row['sender_id'] === 0,
                     'message'    => (string) $row['message'],
-                    'time_label' => formatWaktuChat($row['created_at'])
+                    'time_label' => formatWaktuChat($row['created_at']),
                 ];
             }
 
@@ -1108,7 +1351,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['poll'])) {
     jsonResponse([
         'messages'      => $pollMessages,
         'handled_by_cs' => $pollHandledByCs,
-        'flow_step'     => (string) ($_SESSION['yena_chat_flow']['step'] ?? 'menu')
+        'flow_step'     => $pollFlowStep,
     ]);
 }
 
@@ -1119,8 +1362,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['poll'])) {
 |--------------------------------------------------------------------------
 */
 
-$messageError = '';
-$draftMessage = '';
+$messageError  = '';
+$draftMessage  = '';
 $isAjaxRequest = strtolower((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -1135,7 +1378,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $topic      = $postTopic;
     $topicLabel = $topicLabels[$topic];
-    $topicIcon  = $topicIcons[$topic];
 
     if (!hash_equals($csrfToken, $postToken)) {
 
@@ -1152,9 +1394,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $messageError = 'Pesan tidak boleh kosong.';
 
-    } elseif (mb_strlen($postMessage) > 2000) {
+    } elseif (mb_strlen($postMessage) > CHAT_MAX_LENGTH) {
 
-        $messageError = 'Pesan maksimal 2000 karakter.';
+        $messageError = 'Pesan maksimal ' . CHAT_MAX_LENGTH . ' karakter.';
         $draftMessage = $postMessage;
 
     } else {
@@ -1163,7 +1405,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $roomId = getOrCreateRoomId($conn, $customerId);
 
-            // Batasi kecepatan kirim: maksimal 10 pesan per menit.
+            // Batasi kecepatan kirim.
             $stmt = $conn->prepare("
                 SELECT COUNT(*) AS total
                 FROM chat_messages
@@ -1176,17 +1418,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $rows = statementFetchAll($stmt);
             $stmt->close();
 
-            if ((int) ($rows[0]['total'] ?? 0) >= 10) {
+            if ((int) ($rows[0]['total'] ?? 0) >= CHAT_RATE_LIMIT_PER_MINUTE) {
 
                 $messageError = 'Terlalu banyak pesan dalam waktu singkat. Tunggu sebentar lalu coba lagi.';
                 $draftMessage = $postMessage;
 
             } else {
 
-                // Jika Customer Care sudah mengambil alih, jangan kirim balasan otomatis.
-                $handledByCs = roomHandledByCs($conn, $roomId);
-
-                $autoReply = null;
+                // Jika Customer Care sudah mengambil alih, YeNa tidak membalas otomatis.
+                $handledByCs  = roomHandledByCs($conn, $roomId);
+                $autoReply    = null;
+                $nextYenaFlow = null;
 
                 if (!$handledByCs) {
                     [$autoReply, $nextYenaFlow] = processYenaMessage(
@@ -1221,20 +1463,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     $conn->commit();
-                    if ($autoReply !== null) {
-                        $_SESSION['yena_chat_flow'] = array_merge(
-                            ['customer_id' => $customerId],
-                            $nextYenaFlow
-                        );
-                        $yenaFlow = $_SESSION['yena_chat_flow'];
-                    }
                 } catch (Throwable $inner) {
                     $conn->rollback();
                     throw $inner;
                 }
 
+                if ($autoReply !== null && is_array($nextYenaFlow)) {
+                    $_SESSION['yena_chat_flow'] = array_merge(['customer_id' => $customerId], $nextYenaFlow);
+                    $yenaFlow = $_SESSION['yena_chat_flow'];
+                }
+
                 if ($isAjaxRequest) {
-                    $messageTime = formatWaktuChat(date('Y-m-d H:i:s'));
+                    $messageTime = formatWaktuChat(databaseNow($conn));
 
                     $responseMessages = [[
                         'id'         => $customerMessageId,
@@ -1242,7 +1482,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'label'      => 'Anda',
                         'is_auto'    => false,
                         'message'    => $postMessage,
-                        'time_label' => $messageTime
+                        'time_label' => $messageTime,
                     ]];
 
                     if ($autoReply !== null) {
@@ -1252,14 +1492,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'label'      => senderLabel('cs', 0),
                             'is_auto'    => true,
                             'message'    => $autoReply,
-                            'time_label' => $messageTime
+                            'time_label' => $messageTime,
                         ];
                     }
 
                     jsonResponse([
                         'messages'      => $responseMessages,
                         'handled_by_cs' => $handledByCs,
-                        'flow_step'     => (string) ($_SESSION['yena_chat_flow']['step'] ?? 'menu')
+                        'flow_step'     => (string) ($_SESSION['yena_chat_flow']['step'] ?? 'menu'),
                     ]);
                 }
 
@@ -1283,25 +1523,34 @@ if ($isAjaxRequest && $messageError !== '') {
 
 /*
 |--------------------------------------------------------------------------
-| KONTAK WHATSAPP (Customer Care / Technical Support, per wilayah)
+| KONTAK (Customer Care / Technical Support)
 | Umum, Tagihan, Instalasi -> Customer Care
 | WiFi, Gangguan           -> Technical Support
 |--------------------------------------------------------------------------
 */
 
-$region  = detectRegion($customer);
-$useTech = in_array($topic, ['wifi', 'complaint'], true);
+$region       = detectRegion($customer);
+$useTech      = in_array($topic, ['wifi', 'complaint'], true);
+$identityText = $customerCid !== '' ? 'CID ' . $customerCid : 'ID pelanggan #' . $customerId;
 
-$waTeam   = $useTech ? 'Technical Support' : 'Customer Care';
-$waNumber = normalizeWaNumber((string) ($chatContacts[$region][$useTech ? 'tech' : 'care'] ?? ''));
-$waText   = 'Halo ' . $waTeam . ' YESNET, saya ' . $nama
-          . ' (ID pelanggan #' . $customerId . '). '
-          . 'Saya ingin bertanya terkait ' . $topicLabel . '.';
+$pageContacts = [
+    'care' => buildPageContact(
+        $chatContacts,
+        $region,
+        'care',
+        'Halo Customer Care YESNET, saya ' . $nama . ' (' . $identityText . '). Saya ingin bertanya terkait ' . $topicLabel . '.'
+    ),
+    'tech' => buildPageContact(
+        $chatContacts,
+        $region,
+        'tech',
+        'Halo Technical Support YESNET, saya ' . $nama . ' (' . $identityText . '). Saya ingin melaporkan kendala internet.'
+    ),
+];
 
-$waLink = $waNumber !== ''
-    ? 'https://wa.me/' . $waNumber . '?text=' . rawurlencode($waText)
-    : '';
-$phoneLink = $waNumber !== '' ? 'tel:+' . $waNumber : '';
+$primaryTeam    = $useTech ? 'tech' : 'care';
+$primaryContact = $pageContacts[$primaryTeam];
+$primaryLabel   = $useTech ? 'Technical Support' : 'Customer Care';
 
 
 /*
@@ -1310,10 +1559,9 @@ $phoneLink = $waNumber !== '' ? 'tel:+' . $waNumber : '';
 |--------------------------------------------------------------------------
 */
 
-$messages = [];
+$messages      = [];
 $lastMessageId = 0;
-$currentRoomId = null;
-$handledByCs = false;
+$handledByCs   = false;
 
 if ($chatReady) {
     try {
@@ -1321,7 +1569,7 @@ if ($chatReady) {
 
         if ($currentRoomId !== null) {
             $handledByCs = roomHandledByCs($conn, $currentRoomId);
-            $messages = fetchRoomMessages($conn, $currentRoomId, $topic, $hasTopic, 0, 200);
+            $messages    = fetchRoomMessages($conn, $currentRoomId, $topic, $hasTopic, 0, 200);
 
             if (!empty($messages)) {
                 markCsMessagesRead($conn, $currentRoomId);
@@ -1339,26 +1587,42 @@ foreach ($messages as $row) {
 
 $hasMessages = !empty($messages);
 
+// Percakapan kosong = mulai dari menu utama (hindari langkah lama yang "nyangkut").
+if ($chatReady && !$hasMessages && ($yenaFlow['step'] ?? 'menu') !== 'menu') {
+    $_SESSION['yena_chat_flow'] = ['customer_id' => $customerId, 'step' => 'menu'];
+    $yenaFlow = $_SESSION['yena_chat_flow'];
+}
+
+$backToMenu = ['🏠 Menu utama' => '0'];
+
 $quickQuestionOptions = [
     'menu' => [
-        '1️⃣ Cek Tagihan & Pembayaran' => '1',
-        '2️⃣ Laporan Gangguan Internet' => '2',
-        '3️⃣ Daftar Berlangganan Baru' => '3',
+        '🧾 Cek tagihan'     => '1',
+        '🛠️ Lapor gangguan' => '2',
+        '📦 Daftar baru'     => '3',
     ],
-    'billing_cid' => ['Kembali ke menu utama' => '0'],
-    'billing_payment_choice' => ['Ya, kirim link pembayaran' => '1', 'Kembali ke menu utama' => '2'],
-    'billing_after_link' => ['Hubungkan dengan CS' => '1', 'Kembali ke menu utama' => '2'],
-    'complaint_region' => ['Jakarta' => '1', 'Jawa Timur' => '2', 'Kembali ke menu utama' => '0'],
-    'complaint_cid' => ['Kembali ke menu utama' => '0'],
-    'complaint_description' => ['Kembali ke menu utama' => '0'],
-    'complaint_resolution' => [
-        'Ya, masalah sudah teratasi' => '1',
-        'Cek Billing' => '2',
-        'Belum teratasi, hubungi Technical Support' => '3',
+    'billing_cid'            => $backToMenu,
+    'billing_payment_choice' => ['💳 Kirim link pembayaran' => '1', '🏠 Menu utama' => '2'],
+    'billing_after_link'     => ['🎧 Hubungi Customer Care' => '1', '🏠 Menu utama' => '2'],
+    'complaint_region'       => ['Jakarta' => '1', 'Jawa Timur' => '2', '🏠 Menu utama' => '0'],
+    'complaint_cid'          => $backToMenu,
+    'complaint_description'  => $backToMenu,
+    'complaint_resolution'   => [
+        '✅ Sudah teratasi'       => '1',
+        '🧾 Cek tagihan'          => '2',
+        '🎧 Hubungi teknisi'      => '3',
     ],
-    'registration_return' => ['Kembali ke menu utama' => '1'],
 ];
-$currentQuickQuestions = $quickQuestionOptions[$yenaFlow['step'] ?? 'menu'] ?? $quickQuestionOptions['menu'];
+
+$currentStep           = (string) ($yenaFlow['step'] ?? 'menu');
+$currentQuickQuestions = $quickQuestionOptions[$currentStep] ?? $quickQuestionOptions['menu'];
+$showQuickBar          = $chatReady && $hasMessages && !$handledByCs;
+
+$welcomeOptions = [
+    ['send' => '1', 'icon' => 'bi-receipt',            'title' => 'Cek Tagihan',          'desc' => 'Lihat tagihan & cara bayar'],
+    ['send' => '2', 'icon' => 'bi-wifi-off',           'title' => 'Lapor Gangguan',       'desc' => 'Internet mati atau lambat'],
+    ['send' => '3', 'icon' => 'bi-rocket-takeoff',     'title' => 'Daftar Berlangganan',  'desc' => 'Lihat paket internet baru'],
+];
 
 
 /*
@@ -1367,11 +1631,7 @@ $currentQuickQuestions = $quickQuestionOptions[$yenaFlow['step'] ?? 'menu'] ?? $
 |--------------------------------------------------------------------------
 */
 
-if (
-    $customerId > 0 &&
-    tableExists($conn, 'complaint') &&
-    columnExists($conn, 'complaint', 'id_customer')
-) {
+if ($customerId > 0 && columnExists($conn, 'complaint', 'id_customer')) {
     try {
         $sqlComplaint = "SELECT COUNT(*) AS total FROM complaint WHERE id_customer = ?";
 
@@ -1398,7 +1658,6 @@ if (
 */
 
 if (
-    tableExists($conn, 'notifications') &&
     columnExists($conn, 'notifications', 'id_user') &&
     columnExists($conn, 'notifications', 'dibaca')
 ) {
@@ -1422,13 +1681,23 @@ if (
 
 $currentPage = basename($_SERVER['PHP_SELF']);
 
-// Cache-busting CSS agar perubahan langsung terbaca browser.
-function assetVersion(string $relativePath): int
-{
-    $file = __DIR__ . '/' . $relativePath;
+$retentionText = CHAT_RETENTION_HOURS <= 0
+    ? 'Riwayat chat tersimpan di akun Anda'
+    : (CHAT_PURGE_OLD
+        ? 'Chat dihapus otomatis setelah ' . retentionLabel()
+        : 'Riwayat chat ditampilkan selama ' . retentionLabel());
 
-    return is_file($file) ? (int) filemtime($file) : 1;
-}
+$chatConfig = [
+    'topic'        => $topic,
+    'ready'        => $chatReady,
+    'avatar'       => $avatar,
+    'quickOptions' => $quickQuestionOptions,
+    'step'         => $currentStep,
+    'handled'      => $handledByCs,
+    'lastId'       => $lastMessageId,
+    'maxLength'    => CHAT_MAX_LENGTH,
+    'pollInterval' => 5000,
+];
 
 ?>
 <!DOCTYPE html>
@@ -1451,8 +1720,8 @@ function assetVersion(string $relativePath): int
     <!-- Halaman Chat (harus setelah dashboard.css dan Bootstrap) -->
     <link rel="stylesheet" href="assets/css/chat.css?v=<?= assetVersion('assets/css/chat.css'); ?>">
 
-    <link rel="stylesheet" href="assets/css/portal-unified.css">
-    <script defer src="assets/js/portal-ui.js"></script>
+    <link rel="stylesheet" href="assets/css/portal-unified.css?v=<?= assetVersion('assets/css/portal-unified.css'); ?>">
+    <script defer src="assets/js/portal-ui.js?v=<?= assetVersion('assets/js/portal-ui.js'); ?>"></script>
 
 </head>
 
@@ -1476,7 +1745,7 @@ function assetVersion(string $relativePath): int
                 <span>Customer Portal</span>
             </div>
 
-            <button type="button" class="sidebar-close" id="sidebarClose">
+            <button type="button" class="sidebar-close" id="sidebarClose" aria-label="Tutup menu">
                 <i class="bi bi-x-lg"></i>
             </button>
 
@@ -1595,7 +1864,7 @@ function assetVersion(string $relativePath): int
 
             <div class="sidebar-user-info">
                 <strong><?= e($nama); ?></strong>
-                <span>ID pelanggan #<?= (int) $customerId; ?></span>
+                <span><?= e($customerCid !== '' ? 'CID ' . $customerCid : 'ID pelanggan #' . $customerId); ?></span>
             </div>
 
             <i class="bi bi-three-dots"></i>
@@ -1612,7 +1881,7 @@ function assetVersion(string $relativePath): int
 
             <div class="topbar-left">
 
-                <button type="button" class="mobile-menu-button" id="mobileMenuButton">
+                <button type="button" class="mobile-menu-button" id="mobileMenuButton" aria-label="Buka menu">
                     <i class="bi bi-list"></i>
                 </button>
 
@@ -1623,7 +1892,7 @@ function assetVersion(string $relativePath): int
                         Bantuan
                     </div>
 
-                    <h1>YeNa Virtual Assistant</h1>
+                    <h1>Bantuan &amp; Live Chat</h1>
                 </div>
 
             </div>
@@ -1654,7 +1923,7 @@ function assetVersion(string $relativePath): int
 
                     <div class="top-profile-info">
                         <strong><?= e($nama); ?></strong>
-                        <span>ID pelanggan #<?= (int) $customerId; ?></span>
+                        <span><?= e($customerCid !== '' ? 'CID ' . $customerCid : 'ID pelanggan #' . $customerId); ?></span>
                     </div>
 
                     <i class="bi bi-chevron-down"></i>
@@ -1669,37 +1938,69 @@ function assetVersion(string $relativePath): int
         <div class="dashboard-content chat-content">
 
             <!-- PANEL CHAT -->
-            <section class="dashboard-card chat-panel">
+            <section class="dashboard-card chat-panel <?= $handledByCs ? 'is-handled' : ''; ?>" id="chatPanel" aria-label="Percakapan dengan YeNa">
 
+                <!-- Header -->
                 <div class="chat-header">
 
-                    <div class="chat-header-left">
+                    <div class="chat-agent">
 
-                        <div class="chat-header-icon">
-                            <i class="bi <?= e($topicIcon); ?>"></i>
+                        <div class="chat-agent-avatar">
+                            <i class="bi bi-stars" aria-hidden="true"></i>
+                            <span class="chat-agent-dot" aria-hidden="true"></span>
                         </div>
 
-                        <div>
-                            <span class="card-kicker">TOPIK CHAT</span>
-                            <h3><?= e($topicLabel); ?></h3>
+                        <div class="chat-agent-info">
+                            <div class="chat-agent-name">YeNa <span class="chat-agent-badge">Asisten Virtual</span></div>
+                            <div class="chat-agent-status" id="chatAgentStatus">
+                                <?= $handledByCs ? 'Customer Care sedang menangani chat Anda' : 'Online · siap membantu 24 jam'; ?>
+                            </div>
                         </div>
 
                     </div>
 
-                    <span class="chat-mode-badge">
-                        <i class="bi bi-stars"></i>
-                        YeNa · Virtual Assistant Yesnet
-                    </span>
+                    <?php if ($primaryContact['wa'] !== ''): ?>
+
+                        <div class="chat-header-actions">
+
+                            <a
+                                href="<?= e($primaryContact['wa']); ?>"
+                                class="chat-action chat-action--wa"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="WhatsApp <?= e($primaryLabel); ?>"
+                            >
+                                <i class="bi bi-whatsapp" aria-hidden="true"></i>
+                                <span>WhatsApp</span>
+                            </a>
+
+                            <a
+                                href="<?= e($primaryContact['tel']); ?>"
+                                class="chat-action chat-action--icon"
+                                title="Telepon <?= e($primaryLabel); ?>"
+                                aria-label="Telepon <?= e($primaryLabel); ?>"
+                            >
+                                <i class="bi bi-telephone-fill" aria-hidden="true"></i>
+                            </a>
+
+                        </div>
+
+                    <?php endif; ?>
 
                 </div>
 
 
+                <!-- Topik -->
                 <nav class="chat-topics" aria-label="Pilih topik bantuan">
 
                     <?php foreach ($topicShort as $key => $label): ?>
 
-                        <a href="chat.php?topic=<?= e($key); ?>" class="chat-topic <?= $topic === $key ? 'active' : ''; ?>">
-                            <i class="bi <?= e($topicIcons[$key]); ?>"></i>
+                        <a
+                            href="chat.php?topic=<?= e($key); ?>"
+                            class="chat-topic <?= $topic === $key ? 'active' : ''; ?>"
+                            <?= $topic === $key ? 'aria-current="page"' : ''; ?>
+                        >
+                            <i class="bi <?= e($topicIcons[$key]); ?>" aria-hidden="true"></i>
                             <?= e($label); ?>
                         </a>
 
@@ -1708,83 +2009,56 @@ function assetVersion(string $relativePath): int
                 </nav>
 
 
-                <?php if ($waLink !== ''): ?>
-
-                    <div class="chat-wa-bar">
-
-                        <div class="chat-wa-text">
-                            <strong>Butuh respon langsung?</strong>
-                            <span>
-                                <?= $useTech
-                                    ? 'Masalah WiFi atau gangguan ditangani tim Technical Support.'
-                                    : 'Pertanyaan umum, tagihan, dan instalasi ditangani tim Customer Care.'; ?>
-                            </span>
-                        </div>
-
-                        <a
-                            href="<?= e($waLink); ?>"
-                            class="chat-wa-button <?= $useTech ? 'is-tech' : 'is-care'; ?>"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        >
-                            <i class="bi bi-whatsapp"></i>
-                            Hubungi <?= e($waTeam); ?> via WhatsApp
-                        </a>
-                        <?php if ($phoneLink !== ''): ?>
-                            <a
-                                href="<?= e($phoneLink); ?>"
-                                class="chat-wa-button <?= $useTech ? 'is-tech' : 'is-care'; ?>"
-                            >
-                                <i class="bi bi-telephone"></i>
-                                Telepon <?= e($waTeam); ?>
-                            </a>
-                        <?php endif; ?>
-
-                    </div>
-
-                <?php endif; ?>
-
-
                 <div class="chat-handler-note" id="chatHandlerNote" role="status" <?= $handledByCs ? '' : 'hidden'; ?>>
-                    <i class="bi bi-headset"></i>
-                    <span>Customer Care sedang menangani percakapan ini. Balasan akan muncul di sini.</span>
+                    <i class="bi bi-headset" aria-hidden="true"></i>
+                    <span>Petugas Customer Care sedang menangani percakapan ini. Balasan akan muncul di sini.</span>
                 </div>
 
 
+                <!-- Pesan -->
                 <div class="chat-body" id="chatBody">
-
-                    <?php if (CHAT_RETENTION_HOURS > 0): ?>
-                        <div class="chat-retention">
-                            <i class="bi bi-clock-history"></i>
-                            Pesan otomatis hilang setelah <?= e(retentionLabel()); ?>
-                        </div>
-                    <?php endif; ?>
 
                     <div class="chat-messages" id="chatMessages" aria-live="polite">
 
                         <?php if (!$chatReady): ?>
 
                             <div class="chat-empty" role="status">
-                                <i class="bi bi-exclamation-triangle"></i>
+                                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
                                 <strong>Fitur chat belum siap</strong>
-                                <span>
-                                    Tabel chat belum tersedia di sistem.
-                                    Silakan hubungi kami melalui kontak resmi.
-                                </span>
+                                <span>Silakan hubungi kami melalui WhatsApp atau telepon di atas.</span>
                             </div>
 
                         <?php elseif (!$hasMessages): ?>
 
-                            <div class="message-row cs-message is-placeholder" id="chatPlaceholder">
+                            <div class="chat-welcome" id="chatPlaceholder">
 
-                                <div class="message-avatar"><i class="bi bi-stars"></i></div>
+                                <div class="chat-welcome-icon"><i class="bi bi-stars" aria-hidden="true"></i></div>
 
-                                <div class="message-content">
-                                    <div class="message-name">YeNa</div>
-                                    <div class="message-bubble">Hai 👋<br>
-                                        Selamat datang di Virtual Assistant YeNa. Kami akan membantu Anda seputar layanan internet Yesnet.<br><br>
-                                        <?= nl2br(e(yenaMenu()), false); ?></div>
+                                <h2 class="chat-welcome-title">Halo, <?= e($firstName); ?>! 👋</h2>
+
+                                <p class="chat-welcome-text">
+                                    Saya <strong>YeNa</strong>, asisten virtual Yesnet.
+                                    Mau dibantu apa hari ini?
+                                </p>
+
+                                <div class="chat-welcome-grid">
+
+                                    <?php foreach ($welcomeOptions as $option): ?>
+
+                                        <button type="button" class="welcome-option" data-send="<?= e($option['send']); ?>">
+                                            <span class="welcome-option-icon"><i class="bi <?= e($option['icon']); ?>" aria-hidden="true"></i></span>
+                                            <span class="welcome-option-text">
+                                                <strong><?= e($option['title']); ?></strong>
+                                                <small><?= e($option['desc']); ?></small>
+                                            </span>
+                                            <i class="bi bi-chevron-right welcome-option-arrow" aria-hidden="true"></i>
+                                        </button>
+
+                                    <?php endforeach; ?>
+
                                 </div>
+
+                                <p class="chat-welcome-hint">Atau langsung ketik pertanyaan Anda di bawah.</p>
 
                             </div>
 
@@ -1794,36 +2068,35 @@ function assetVersion(string $relativePath): int
 
                                 <?php
                                 $isCustomer = (string) $msg['sender_type'] === 'customer';
-                                $isAuto = !$isCustomer && (int) $msg['sender_id'] === 0;
+                                $isAuto     = !$isCustomer && (int) $msg['sender_id'] === 0;
+                                $rowClass   = $isCustomer ? 'customer-message' : ('cs-message ' . ($isAuto ? 'is-auto' : 'is-agent'));
                                 ?>
 
                                 <div
-                                    class="message-row <?= $isCustomer ? 'customer-message' : 'cs-message'; ?>"
+                                    class="message-row <?= $rowClass; ?>"
                                     id="chat-message-<?= (int) $msg['id']; ?>"
                                     data-id="<?= (int) $msg['id']; ?>"
                                 >
 
                                     <?php if (!$isCustomer): ?>
-                                        <div class="message-avatar">
+                                        <div class="message-avatar" aria-hidden="true">
                                             <i class="bi <?= $isAuto ? 'bi-stars' : 'bi-headset'; ?>"></i>
                                         </div>
                                     <?php endif; ?>
 
                                     <div class="message-content">
 
-                                        <div class="message-name">
-                                            <?= e(senderLabel((string) $msg['sender_type'], (int) $msg['sender_id'])); ?>
-                                        </div>
+                                        <?php if (!$isCustomer): ?>
+                                            <div class="message-name">
+                                                <?= e(senderLabel((string) $msg['sender_type'], (int) $msg['sender_id'])); ?>
+                                            </div>
+                                        <?php endif; ?>
 
                                         <div class="message-bubble"><?= renderChatMessage((string) $msg['message']); ?></div>
 
                                         <div class="message-time"><?= e(formatWaktuChat($msg['created_at'])); ?></div>
 
                                     </div>
-
-                                    <?php if ($isCustomer): ?>
-                                        <div class="message-avatar customer-avatar"><?= e($avatar); ?></div>
-                                    <?php endif; ?>
 
                                 </div>
 
@@ -1836,16 +2109,15 @@ function assetVersion(string $relativePath): int
                 </div>
 
 
+                <!-- Balasan cepat -->
                 <?php if ($chatReady): ?>
 
-                    <div class="chat-quick">
+                    <div class="chat-quick" id="chatQuick" <?= $showQuickBar ? '' : 'hidden'; ?>>
 
-                        <span>Pertanyaan cepat</span>
+                        <div class="chat-quick-list" id="chatQuickList">
 
-                        <div class="chat-quick-list">
-
-                            <?php foreach ($currentQuickQuestions as $label => $question): ?>
-                                <button type="button" class="quick-question" data-question="<?= e($question); ?>">
+                            <?php foreach ($currentQuickQuestions as $label => $value): ?>
+                                <button type="button" class="quick-question" data-send="<?= e($value); ?>">
                                     <?= e($label); ?>
                                 </button>
                             <?php endforeach; ?>
@@ -1857,12 +2129,13 @@ function assetVersion(string $relativePath): int
                 <?php endif; ?>
 
 
+                <!-- Form -->
                 <div class="chat-footer">
 
                     <?php if ($messageError !== ''): ?>
 
                         <div class="chat-error" role="alert">
-                            <i class="bi bi-exclamation-circle"></i>
+                            <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
                             <span><?= e($messageError); ?></span>
                         </div>
 
@@ -1875,16 +2148,19 @@ function assetVersion(string $relativePath): int
 
                         <div class="message-input-wrapper">
 
+                            <label for="messageInput" class="visually-hidden">Tulis pesan</label>
+
                             <textarea
                                 name="message"
                                 id="messageInput"
                                 rows="1"
-                                placeholder="Tulis pesan Anda..."
-                                maxlength="2000"
+                                placeholder="Ketik pesan atau nomor menu…"
+                                maxlength="<?= CHAT_MAX_LENGTH; ?>"
+                                autocomplete="off"
                                 <?= $chatReady ? '' : 'disabled'; ?>
                             ><?= e($draftMessage); ?></textarea>
 
-                            <span class="character-count" id="characterCount">0/2000</span>
+                            <span class="character-count" id="characterCount" hidden></span>
 
                         </div>
 
@@ -1896,19 +2172,14 @@ function assetVersion(string $relativePath): int
                             aria-label="Kirim pesan"
                             <?= $chatReady ? '' : 'disabled'; ?>
                         >
-                            <i class="bi bi-send-fill"></i>
+                            <i class="bi bi-send-fill" aria-hidden="true"></i>
                         </button>
 
                     </form>
 
                     <div class="chat-footer-info">
-                        <span>
-                            <i class="bi bi-shield-check"></i>
-                            <?= CHAT_RETENTION_HOURS > 0
-                                ? 'Pesan dihapus otomatis setelah ' . e(retentionLabel())
-                                : 'Pesan tersimpan di akun kamu'; ?>
-                        </span>
-                        <span>Enter untuk kirim · Shift+Enter baris baru</span>
+                        <span><i class="bi bi-clock-history" aria-hidden="true"></i> <?= e($retentionText); ?></span>
+                        <span id="footerHint">Enter untuk kirim · Shift+Enter baris baru</span>
                     </div>
 
                 </div>
@@ -1916,30 +2187,58 @@ function assetVersion(string $relativePath): int
             </section>
 
 
-            <!-- PANEL INFO -->
-            <aside class="chat-side">
+            <!-- PANEL SAMPING -->
+            <aside class="chat-side" aria-label="Informasi bantuan">
 
                 <div class="dashboard-card chat-side-card">
 
-                    <div class="card-heading compact">
-                        <div>
-                            <span class="card-kicker">TOPIK</span>
-                            <h3>Bantuan Cepat</h3>
-                        </div>
+                    <div class="side-card-title">
+                        <i class="bi bi-headset" aria-hidden="true"></i>
+                        <h3>Hubungi Petugas</h3>
                     </div>
 
-                    <div class="chat-help-list">
+                    <?php
+                    $teams = [
+                        'care' => ['label' => 'Customer Care',     'desc' => 'Tagihan, pendaftaran & pertanyaan umum', 'icon' => 'bi-person-heart'],
+                        'tech' => ['label' => 'Technical Support', 'desc' => 'Internet mati, lambat & WiFi',          'icon' => 'bi-tools'],
+                    ];
+                    $anyContact = false;
+                    ?>
 
-                        <?php foreach (['wifi', 'billing', 'complaint', 'installation'] as $key): ?>
+                    <div class="contact-list">
 
-                            <a href="chat.php?topic=<?= e($key); ?>">
-                                <i class="bi <?= e($topicIcons[$key]); ?>"></i>
-                                <span><?= e($topicLabels[$key]); ?></span>
-                                <i class="bi bi-chevron-right"></i>
-                            </a>
+                        <?php foreach ($teams as $kind => $team): ?>
+
+                            <?php if ($pageContacts[$kind]['wa'] === '') { continue; } ?>
+                            <?php $anyContact = true; ?>
+
+                            <div class="contact-item contact-item--<?= e($kind); ?>">
+
+                                <div class="contact-item-head">
+                                    <span class="contact-item-icon"><i class="bi <?= e($team['icon']); ?>" aria-hidden="true"></i></span>
+                                    <span>
+                                        <strong><?= e($team['label']); ?></strong>
+                                        <small><?= e($team['desc']); ?></small>
+                                    </span>
+                                </div>
+
+                                <div class="contact-item-actions">
+                                    <a href="<?= e($pageContacts[$kind]['wa']); ?>" target="_blank" rel="noopener noreferrer" class="contact-btn contact-btn--wa">
+                                        <i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp
+                                    </a>
+                                    <a href="<?= e($pageContacts[$kind]['tel']); ?>" class="contact-btn contact-btn--tel">
+                                        <i class="bi bi-telephone-fill" aria-hidden="true"></i> Telepon
+                                    </a>
+                                </div>
+
+                            </div>
 
                         <?php endforeach; ?>
 
+                        <?php if (!$anyContact): ?>
+                            <p class="side-muted">Nomor kontak belum tersedia. Silakan hubungi administrator.</p>
+                        <?php endif; ?>
+
                     </div>
 
                 </div>
@@ -1947,42 +2246,30 @@ function assetVersion(string $relativePath): int
 
                 <div class="dashboard-card chat-side-card">
 
-                    <div class="card-heading compact">
-                        <div>
-                            <span class="card-kicker">INFORMASI</span>
-                            <h3>Cara Kerja Chat</h3>
-                        </div>
+                    <div class="side-card-title">
+                        <i class="bi bi-lightbulb" aria-hidden="true"></i>
+                        <h3>Cara Pakai YeNa</h3>
                     </div>
 
-                    <div class="chat-info-list">
+                    <ol class="how-list">
+                        <li><span>1</span>Pilih menu atau ketik pertanyaan Anda.</li>
+                        <li><span>2</span>Ikuti langkah yang diberikan YeNa.</li>
+                        <li><span>3</span>Butuh petugas? Tekan tombol WhatsApp atau Telepon.</li>
+                    </ol>
 
-                        <div>
-                            <i class="bi bi-stars"></i>
-                            <span>
-                                <strong>Asisten Virtual</strong>
-                                Menjawab dari data akun dan FAQ terdaftar. Jika pertanyaan belum dapat dijawab, YeNa mengarahkan Anda ke tim yang sesuai.
-                            </span>
-                        </div>
-
-                        <div>
-                            <i class="bi bi-headset"></i>
-                            <span>
-                                <strong>Tim Customer Care</strong>
-                                Pesan kamu tersimpan dan dapat dibalas oleh Customer Care. Halaman ini memeriksa balasan baru secara berkala.
-                            </span>
-                        </div>
-
-                        <div>
-                            <i class="bi bi-tools"></i>
-                            <span>
-                                <strong>Gangguan teknis?</strong>
-                                Gunakan <a href="complaint.php">Laporan Gangguan</a> agar tercatat dan ditindaklanjuti Technical Support.
-                            </span>
-                        </div>
-
-                    </div>
+                    <p class="side-muted">Ketik <strong>0</strong> atau <strong>menu</strong> kapan saja untuk kembali ke menu utama.</p>
 
                 </div>
+
+
+                <a href="complaint.php" class="dashboard-card chat-side-card side-cta">
+                    <span class="side-cta-icon"><i class="bi bi-clipboard2-pulse" aria-hidden="true"></i></span>
+                    <span class="side-cta-text">
+                        <strong>Internet bermasalah?</strong>
+                        <small>Buat Laporan Gangguan agar tercatat &amp; ditindaklanjuti teknisi.</small>
+                    </span>
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </a>
 
             </aside>
 
@@ -1997,7 +2284,11 @@ function assetVersion(string $relativePath): int
 
 document.addEventListener('DOMContentLoaded', function () {
 
-    /* MOBILE SIDEBAR */
+    'use strict';
+
+    /* =====================================================
+       MOBILE SIDEBAR
+    ===================================================== */
 
     const sidebar = document.getElementById('sidebar');
     const overlay = document.getElementById('sidebarOverlay');
@@ -2023,7 +2314,9 @@ document.addEventListener('DOMContentLoaded', function () {
     if (overlay) { overlay.addEventListener('click', closeSidebar); }
 
 
-    /* THEME */
+    /* =====================================================
+       TEMA
+    ===================================================== */
 
     const themeToggle = document.getElementById('themeToggle');
     const themeToggleIcon = document.getElementById('themeToggleIcon');
@@ -2045,7 +2338,6 @@ document.addEventListener('DOMContentLoaded', function () {
     try {
         applyTheme(localStorage.getItem('yesnet-customer-theme') || 'light');
     } catch (error) {
-        console.warn('Preferensi tema tidak dapat dibaca.', error);
         applyTheme('light');
     }
 
@@ -2057,135 +2349,247 @@ document.addEventListener('DOMContentLoaded', function () {
             try {
                 localStorage.setItem('yesnet-customer-theme', nextTheme);
             } catch (error) {
-                console.warn('Preferensi tema tidak dapat disimpan.', error);
+                /* abaikan */
             }
         });
     }
 
 
-    /* CHAT */
+    /* =====================================================
+       CHAT
+    ===================================================== */
 
+    const CHAT = <?= json_encode($chatConfig, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+
+    const chatPanel = document.getElementById('chatPanel');
     const chatBody = document.getElementById('chatBody');
     const chatMessages = document.getElementById('chatMessages');
-    const chatHandlerNote = document.getElementById('chatHandlerNote');
+    const handlerNote = document.getElementById('chatHandlerNote');
+    const agentStatus = document.getElementById('chatAgentStatus');
+    const quickBar = document.getElementById('chatQuick');
+    const quickList = document.getElementById('chatQuickList');
     const messageInput = document.getElementById('messageInput');
     const characterCount = document.getElementById('characterCount');
     const messageForm = document.getElementById('messageForm');
     const sendButton = document.getElementById('sendButton');
+    const footerHint = document.getElementById('footerHint');
 
-    const currentTopic = <?= json_encode($topic, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
-    const chatReady = <?= $chatReady ? 'true' : 'false'; ?>;
-    const customerAvatarText = <?= json_encode($avatar, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
-    const quickQuestionOptions = <?= json_encode($quickQuestionOptions, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
-    let lastMessageId = <?= (int) $lastMessageId; ?>;
+    const LINK_PATTERN = /(https:\/\/www\.sinaralamabadi\.com\/(?:tagihan|paket\.php\?mode=direct)|https:\/\/wa\.me\/[0-9]+(?:\?[A-Za-z0-9%._~=&+-]*)?|tel:\+?[0-9]+)/g;
+    const MAX_LENGTH = Number(CHAT.maxLength) || 2000;
+    const isTouch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 
-    function setHandlerNote(isHandled) {
-        if (chatHandlerNote) { chatHandlerNote.hidden = !isHandled; }
+    let lastMessageId = Number(CHAT.lastId) || 0;
+    let currentStep = String(CHAT.step || 'menu');
+    let handled = Boolean(CHAT.handled);
+    let isSending = false;
+    let pollPending = false;
+
+    if (footerHint && isTouch) {
+        footerHint.textContent = 'Tekan tombol kirim untuk mengirim';
     }
 
-    function updateQuickQuestions(step) {
-        const quickList = document.querySelector('.chat-quick-list');
-        const options = quickQuestionOptions[step] || quickQuestionOptions.menu;
-        if (!quickList) { return; }
+    function clearChildren(element) {
+        while (element.firstChild) { element.removeChild(element.firstChild); }
+    }
 
-        while (quickList.firstChild) {
-            quickList.removeChild(quickList.firstChild);
+    function sleep(ms) {
+        return new Promise(function (resolve) { window.setTimeout(resolve, ms); });
+    }
+
+    function isNearBottom() {
+        return !chatBody || chatBody.scrollHeight - chatBody.scrollTop - chatBody.clientHeight < 140;
+    }
+
+    function scrollToBottom(smooth) {
+        if (!chatBody) { return; }
+
+        try {
+            chatBody.scrollTo({ top: chatBody.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+        } catch (error) {
+            chatBody.scrollTop = chatBody.scrollHeight;
         }
+    }
+
+    function removePlaceholder() {
+        const placeholder = document.getElementById('chatPlaceholder');
+        if (placeholder) { placeholder.remove(); }
+    }
+
+    /* ---------- Status penanganan & balasan cepat ---------- */
+
+    function renderQuickReplies() {
+        if (!quickBar || !quickList) { return; }
+
+        if (!CHAT.ready || handled || document.getElementById('chatPlaceholder')) {
+            quickBar.hidden = true;
+            return;
+        }
+
+        const options = CHAT.quickOptions[currentStep] || CHAT.quickOptions.menu || {};
+        clearChildren(quickList);
 
         Object.keys(options).forEach(function (label) {
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'quick-question';
-            button.dataset.question = options[label];
+            button.dataset.send = options[label];
             button.textContent = label;
-            button.addEventListener('click', function () {
-                if (!messageInput) { return; }
-                messageInput.value = button.dataset.question || '';
-                messageInput.focus();
-                updateCharacterCount();
-                autoResize();
-            });
             quickList.appendChild(button);
         });
+
+        quickBar.hidden = quickList.children.length === 0;
     }
 
-    function scrollToBottom() {
-        if (chatBody) { chatBody.scrollTop = chatBody.scrollHeight; }
-    }
+    function setHandled(isHandled) {
+        handled = isHandled;
 
-    function updateCharacterCount() {
-        if (messageInput && characterCount) {
-            characterCount.textContent = messageInput.value.length + '/2000';
+        if (handlerNote) { handlerNote.hidden = !isHandled; }
+        if (chatPanel) { chatPanel.classList.toggle('is-handled', isHandled); }
+        if (agentStatus) {
+            agentStatus.textContent = isHandled
+                ? 'Customer Care sedang menangani chat Anda'
+                : 'Online · siap membantu 24 jam';
         }
+
+        renderQuickReplies();
     }
 
-    function autoResize() {
-        if (!messageInput) { return; }
-        messageInput.style.height = 'auto';
-        messageInput.style.height = Math.min(messageInput.scrollHeight, 120) + 'px';
+    /* ---------- Render pesan ---------- */
+
+    function linkInfo(url) {
+        if (url.indexOf('tel:') === 0) {
+            return { label: '+' + url.replace(/\D+/g, ''), icon: 'bi-telephone-fill', type: 'tel', external: false };
+        }
+        if (url.indexOf('https://wa.me/') === 0) {
+            return { label: 'Chat WhatsApp', icon: 'bi-whatsapp', type: 'wa', external: true };
+        }
+        if (url.indexOf('/tagihan') !== -1) {
+            return { label: 'Buka Halaman Pembayaran', icon: 'bi-credit-card-fill', type: 'pay', external: true };
+        }
+        return { label: 'Lihat Pilihan Paket', icon: 'bi-box-seam-fill', type: 'package', external: true };
     }
 
-    scrollToBottom();
-    updateCharacterCount();
-    autoResize();
+    function appendMessageText(element, message) {
+        let lastIndex = 0;
+        let match;
 
-    document.querySelectorAll('.quick-question').forEach(function (button) {
-        button.addEventListener('click', function () {
-            if (!messageInput) { return; }
-            messageInput.value = button.dataset.question || '';
-            messageInput.focus();
-            updateCharacterCount();
-            autoResize();
-        });
-    });
+        function appendText(text) {
+            text.split('\n').forEach(function (line, index) {
+                if (index > 0) { element.appendChild(document.createElement('br')); }
+                if (line !== '') { element.appendChild(document.createTextNode(line)); }
+            });
+        }
 
-    if (messageInput) {
-        messageInput.addEventListener('input', function () {
-            updateCharacterCount();
-            autoResize();
-        });
+        LINK_PATTERN.lastIndex = 0;
 
-        // Enter = kirim, Shift+Enter = baris baru.
-        messageInput.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-                event.preventDefault();
+        while ((match = LINK_PATTERN.exec(message)) !== null) {
+            appendText(message.slice(lastIndex, match.index));
 
-                if (messageInput.value.trim() !== '' && messageForm) {
-                    messageForm.requestSubmit();
-                }
+            const info = linkInfo(match[0]);
+            const link = document.createElement('a');
+            link.href = match[0];
+            link.className = 'msg-link msg-link--' + info.type;
+
+            if (info.external) {
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
             }
-        });
-    }
 
-    function showSendError(message) {
-        let errorMessage = document.querySelector('.chat-error');
+            const icon = document.createElement('i');
+            icon.className = 'bi ' + info.icon;
+            icon.setAttribute('aria-hidden', 'true');
 
-        if (!errorMessage) {
-            errorMessage = document.createElement('div');
-            errorMessage.className = 'chat-error';
-            errorMessage.setAttribute('role', 'alert');
-            messageForm.parentNode.insertBefore(errorMessage, messageForm);
+            const label = document.createElement('span');
+            label.textContent = info.label;
+
+            link.append(icon, label);
+            element.appendChild(link);
+
+            lastIndex = match.index + match[0].length;
         }
 
-        while (errorMessage.firstChild) {
-            errorMessage.removeChild(errorMessage.firstChild);
-        }
-
-        const icon = document.createElement('i');
-        icon.className = 'bi bi-exclamation-circle';
-        const text = document.createElement('span');
-        text.textContent = message;
-        errorMessage.append(icon, text);
-        errorMessage.hidden = false;
+        appendText(message.slice(lastIndex));
     }
 
-    /* Indikator "mengetik" saat menunggu balasan asisten */
+    function buildMessageRow(item, status) {
+        const isCustomer = item.sender === 'customer';
+        const isAuto = !isCustomer && Boolean(item.is_auto);
+
+        const row = document.createElement('div');
+        row.className = 'message-row is-new ' + (isCustomer ? 'customer-message' : 'cs-message ' + (isAuto ? 'is-auto' : 'is-agent'));
+
+        if (!isCustomer) {
+            const avatar = document.createElement('div');
+            avatar.className = 'message-avatar';
+            avatar.setAttribute('aria-hidden', 'true');
+            const icon = document.createElement('i');
+            icon.className = 'bi ' + (isAuto ? 'bi-stars' : 'bi-headset');
+            avatar.appendChild(icon);
+            row.appendChild(avatar);
+        }
+
+        const content = document.createElement('div');
+        content.className = 'message-content';
+
+        if (!isCustomer) {
+            const name = document.createElement('div');
+            name.className = 'message-name';
+            name.textContent = String(item.label || '');
+            content.appendChild(name);
+        }
+
+        const bubble = document.createElement('div');
+        bubble.className = 'message-bubble';
+        appendMessageText(bubble, String(item.message || ''));
+        content.appendChild(bubble);
+
+        const meta = document.createElement('div');
+        meta.className = 'message-time';
+        meta.textContent = String(item.time_label || '');
+
+        if (status) {
+            const statusEl = document.createElement('span');
+            statusEl.className = 'message-status';
+            statusEl.textContent = status;
+            meta.appendChild(statusEl);
+        }
+
+        content.appendChild(meta);
+        row.appendChild(content);
+
+        return row;
+    }
+
+    function appendMessage(item, status) {
+        if (!chatMessages) { return; }
+
+        const messageId = Number(item.id) || 0;
+
+        if (messageId > 0 && document.getElementById('chat-message-' + messageId)) {
+            return;
+        }
+
+        const row = buildMessageRow(item, status);
+
+        if (messageId > 0) {
+            row.id = 'chat-message-' + messageId;
+            row.dataset.id = String(messageId);
+        }
+
+        chatMessages.appendChild(row);
+
+        if (messageId > lastMessageId) { lastMessageId = messageId; }
+
+        return row;
+    }
+
+    /* ---------- Indikator mengetik ---------- */
 
     function showTyping() {
         if (!chatMessages || document.getElementById('typingIndicator')) { return; }
 
         const row = document.createElement('div');
-        row.className = 'message-row cs-message typing-row';
+        row.className = 'message-row cs-message is-auto typing-row is-new';
         row.id = 'typingIndicator';
 
         const avatar = document.createElement('div');
@@ -2199,17 +2603,13 @@ document.addEventListener('DOMContentLoaded', function () {
 
         const bubble = document.createElement('div');
         bubble.className = 'message-bubble typing-bubble';
-        bubble.setAttribute('aria-label', 'Asisten sedang mengetik');
-        bubble.append(
-            document.createElement('span'),
-            document.createElement('span'),
-            document.createElement('span')
-        );
+        bubble.setAttribute('aria-label', 'YeNa sedang mengetik');
+        bubble.append(document.createElement('span'), document.createElement('span'), document.createElement('span'));
 
         content.appendChild(bubble);
         row.append(avatar, content);
         chatMessages.appendChild(row);
-        scrollToBottom();
+        scrollToBottom(true);
     }
 
     function hideTyping() {
@@ -2217,191 +2617,202 @@ document.addEventListener('DOMContentLoaded', function () {
         if (typing) { typing.remove(); }
     }
 
-    function appendMessage(item, deliveryStatus) {
-        if (!chatMessages) { return; }
+    /* ---------- Error ---------- */
 
-        const messageId = Number(item.id) || 0;
-        const existingMessage = document.getElementById('chat-message-' + messageId);
+    function clearError() {
+        const error = document.querySelector('.chat-error');
+        if (error) { error.remove(); }
+    }
 
-        if (existingMessage) {
-            if (deliveryStatus) {
-                let status = existingMessage.querySelector('.message-status');
+    function showError(message) {
+        if (!messageForm) { return; }
 
-                if (!status) {
-                    status = document.createElement('div');
-                    status.className = 'message-status';
-                    existingMessage.querySelector('.message-content').appendChild(status);
-                }
+        clearError();
 
-                status.textContent = deliveryStatus;
-            }
+        const box = document.createElement('div');
+        box.className = 'chat-error';
+        box.setAttribute('role', 'alert');
 
+        const icon = document.createElement('i');
+        icon.className = 'bi bi-exclamation-circle';
+        const text = document.createElement('span');
+        text.textContent = message;
+
+        box.append(icon, text);
+        messageForm.parentNode.insertBefore(box, messageForm);
+    }
+
+    /* ---------- Input ---------- */
+
+    function updateCharacterCount() {
+        if (!messageInput || !characterCount) { return; }
+
+        const length = messageInput.value.length;
+        characterCount.hidden = length < MAX_LENGTH * 0.75;
+        characterCount.textContent = length + '/' + MAX_LENGTH;
+        characterCount.classList.toggle('is-warning', length >= MAX_LENGTH * 0.95);
+    }
+
+    function autoResize() {
+        if (!messageInput) { return; }
+        messageInput.style.height = 'auto';
+        messageInput.style.height = Math.min(messageInput.scrollHeight, 140) + 'px';
+    }
+
+    function setBusy(busy) {
+        isSending = busy;
+        if (sendButton) { sendButton.disabled = busy || !CHAT.ready; }
+        if (messageForm) {
+            if (busy) { messageForm.setAttribute('aria-busy', 'true'); }
+            else { messageForm.removeAttribute('aria-busy'); }
+        }
+        document.querySelectorAll('[data-send]').forEach(function (button) {
+            button.disabled = busy;
+        });
+    }
+
+    async function readJson(response) {
+        const type = response.headers.get('Content-Type') || '';
+
+        if (type.indexOf('application/json') === -1) {
+            throw new Error('Sesi Anda mungkin sudah berakhir. Muat ulang halaman lalu coba lagi.');
+        }
+
+        return response.json();
+    }
+
+    /* ---------- Kirim pesan ---------- */
+
+    async function sendMessage(presetText) {
+        if (isSending || !CHAT.ready || !messageForm || !messageInput) { return; }
+
+        const text = (typeof presetText === 'string' ? presetText : messageInput.value).trim();
+
+        if (text === '') {
+            messageInput.focus();
             return;
         }
 
-        const isCustomer = item.sender === 'customer';
-
-        const row = document.createElement('div');
-        row.className = 'message-row ' + (isCustomer ? 'customer-message' : 'cs-message');
-        row.id = 'chat-message-' + messageId;
-        row.dataset.id = String(messageId);
-
-        if (!isCustomer) {
-            const avatar = document.createElement('div');
-            avatar.className = 'message-avatar';
-            const icon = document.createElement('i');
-            icon.className = 'bi ' + (item.is_auto ? 'bi-stars' : 'bi-headset');
-            avatar.appendChild(icon);
-            row.appendChild(avatar);
+        if (text.length > MAX_LENGTH) {
+            showError('Pesan maksimal ' + MAX_LENGTH + ' karakter.');
+            return;
         }
 
-        const content = document.createElement('div');
-        content.className = 'message-content';
+        const draft = messageInput.value;
+        const formData = new FormData(messageForm);
+        formData.set('message', text);
 
-        const name = document.createElement('div');
-        name.className = 'message-name';
-        name.textContent = String(item.label || '');
+        clearError();
+        setBusy(true);
+        removePlaceholder();
 
-        const bubble = document.createElement('div');
-        bubble.className = 'message-bubble';
-        appendMessageText(bubble, String(item.message || ''));
+        // Tampilkan pesan customer langsung (sementara) agar terasa cepat.
+        const pendingRow = buildMessageRow({ sender: 'customer', message: text, time_label: '' }, 'Mengirim…');
+        pendingRow.classList.add('is-pending');
+        if (chatMessages) { chatMessages.appendChild(pendingRow); }
 
-        const time = document.createElement('div');
-        time.className = 'message-time';
-        time.textContent = String(item.time_label || '');
-
-        content.append(name, bubble, time);
-
-        if (deliveryStatus) {
-            const status = document.createElement('div');
-            status.className = 'message-status';
-            status.textContent = deliveryStatus;
-            content.appendChild(status);
+        if (typeof presetText !== 'string') {
+            messageInput.value = '';
+            updateCharacterCount();
+            autoResize();
         }
 
-        row.appendChild(content);
+        if (quickBar) { quickBar.hidden = true; }
+        scrollToBottom(true);
+        showTyping();
 
-        if (isCustomer) {
-            const avatar = document.createElement('div');
-            avatar.className = 'message-avatar customer-avatar';
-            avatar.textContent = customerAvatarText;
-            row.appendChild(avatar);
-        }
+        const startedAt = Date.now();
 
-        chatMessages.appendChild(row);
-    }
-
-    function appendMessageText(element, message) {
-        const urlPattern = /(https:\/\/www\.sinaralamabadi\.com\/(?:tagihan|paket\.php\?mode=direct)|https:\/\/wa\.me\/[0-9]+(?:\?[A-Za-z0-9%._~=&+-]*)?|tel:\+?[0-9]+)/g;
-        let lastIndex = 0;
-        let match;
-
-        function appendText(text) {
-            const lines = text.split('\n');
-            lines.forEach(function (line, index) {
-                if (index > 0) { element.appendChild(document.createElement('br')); }
-                element.appendChild(document.createTextNode(line));
+        try {
+            const response = await fetch(messageForm.action, {
+                method: 'POST',
+                body: formData,
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                cache: 'no-store',
+                credentials: 'same-origin'
             });
-        }
 
-        while ((match = urlPattern.exec(message)) !== null) {
-            appendText(message.slice(lastIndex, match.index));
-            const link = document.createElement('a');
-            link.href = match[0];
-            link.textContent = match[0];
-            if (match[0].indexOf('tel:') !== 0) {
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-            }
-            element.appendChild(link);
-            lastIndex = match.index + match[0].length;
-        }
+            const payload = await readJson(response);
 
-        appendText(message.slice(lastIndex));
-    }
-
-    // Kirim melalui Fetch; tetap berfungsi tanpa JavaScript (form POST biasa).
-    if (messageForm) {
-        messageForm.addEventListener('submit', async function (event) {
-            event.preventDefault();
-
-            if (!messageInput || messageInput.value.trim() === '' || (sendButton && sendButton.disabled)) {
-                return;
+            if (!response.ok) {
+                throw new Error(payload.error || 'Pesan gagal dikirim. Silakan coba lagi.');
             }
 
-            const formData = new FormData(messageForm);
-            const previousError = document.querySelector('.chat-error');
+            // Jeda singkat agar animasi "mengetik" terlihat natural.
+            const wait = 500 - (Date.now() - startedAt);
+            if (wait > 0) { await sleep(wait); }
 
-            if (previousError) { previousError.remove(); }
-            if (sendButton) { sendButton.disabled = true; }
+            hideTyping();
+            pendingRow.remove();
 
-            messageInput.disabled = true;
-            messageForm.setAttribute('aria-busy', 'true');
-            showTyping();
+            (Array.isArray(payload.messages) ? payload.messages : []).forEach(function (item) {
+                appendMessage(item, item.sender === 'customer' ? '✓ Terkirim' : '');
+            });
 
-            try {
-                const response = await fetch(messageForm.action, {
-                    method: 'POST',
-                    body: formData,
-                    headers: {
-                        Accept: 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest'
-                    },
-                    cache: 'no-store',
-                    credentials: 'same-origin'
-                });
-                const payload = await response.json();
+            if (payload.flow_step) { currentStep = String(payload.flow_step); }
+            setHandled(Boolean(payload.handled_by_cs));
+            scrollToBottom(true);
 
-                if (!response.ok) {
-                    throw new Error(payload.error || 'Pesan gagal dikirim. Silakan coba lagi.');
-                }
+        } catch (error) {
+            hideTyping();
+            pendingRow.remove();
 
-                hideTyping();
-
-                const placeholder = document.getElementById('chatPlaceholder');
-                if (placeholder) { placeholder.remove(); }
-
-                (Array.isArray(payload.messages) ? payload.messages : []).forEach(function (item) {
-                    appendMessage(item, item.sender === 'customer' ? 'Terkirim' : '');
-
-                    if (Number(item.id) > lastMessageId) {
-                        lastMessageId = Number(item.id);
-                    }
-                });
-
-                setHandlerNote(Boolean(payload.handled_by_cs));
-                if (payload.flow_step) { updateQuickQuestions(String(payload.flow_step)); }
-
-                messageInput.value = '';
+            if (typeof presetText !== 'string' && messageInput.value === '') {
+                messageInput.value = draft;
                 updateCharacterCount();
                 autoResize();
-                scrollToBottom();
-            } catch (error) {
-                hideTyping();
-                showSendError(error.message || 'Pesan gagal dikirim. Silakan coba lagi.');
-            } finally {
-                messageInput.disabled = false;
-                messageForm.removeAttribute('aria-busy');
+            }
 
-                if (sendButton) { sendButton.disabled = false; }
+            showError(error.message || 'Pesan gagal dikirim. Silakan coba lagi.');
+            renderQuickReplies();
 
-                messageInput.focus();
+        } finally {
+            setBusy(false);
+            if (!isTouch) { messageInput.focus(); }
+        }
+    }
+
+    if (messageForm) {
+        messageForm.addEventListener('submit', function (event) {
+            event.preventDefault();
+            sendMessage();
+        });
+    }
+
+    // Tombol menu / balasan cepat langsung mengirim pesan.
+    document.addEventListener('click', function (event) {
+        const trigger = event.target.closest('[data-send]');
+
+        if (!trigger || trigger.disabled) { return; }
+
+        event.preventDefault();
+        sendMessage(String(trigger.dataset.send || ''));
+    });
+
+    if (messageInput) {
+        messageInput.addEventListener('input', function () {
+            updateCharacterCount();
+            autoResize();
+        });
+
+        // Desktop: Enter = kirim, Shift+Enter = baris baru. HP: Enter = baris baru.
+        messageInput.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !isTouch) {
+                event.preventDefault();
+                sendMessage();
             }
         });
     }
 
-
-    /* POLLING PESAN BARU */
-
-    let pollPending = false;
+    /* ---------- Polling balasan baru ---------- */
 
     async function pollMessages() {
-        if (!chatReady || pollPending || document.hidden) { return; }
+        if (!CHAT.ready || pollPending || isSending || document.hidden) { return; }
 
         pollPending = true;
 
         try {
-            const url = 'chat.php?poll=1&topic=' + encodeURIComponent(currentTopic)
+            const url = 'chat.php?poll=1&topic=' + encodeURIComponent(CHAT.topic)
                 + '&after=' + encodeURIComponent(lastMessageId);
 
             const response = await fetch(url, {
@@ -2412,41 +2823,46 @@ document.addEventListener('DOMContentLoaded', function () {
 
             if (!response.ok) { return; }
 
-            const payload = await response.json();
+            const payload = await readJson(response);
             const items = Array.isArray(payload.messages) ? payload.messages : [];
 
-            setHandlerNote(Boolean(payload.handled_by_cs));
-            if (payload.flow_step) { updateQuickQuestions(String(payload.flow_step)); }
+            if (isSending) { return; }
 
-            if (items.length === 0) { return; }
+            if (payload.flow_step) { currentStep = String(payload.flow_step); }
 
-            const nearBottom = chatBody
-                ? chatBody.scrollHeight - chatBody.scrollTop - chatBody.clientHeight < 120
-                : true;
+            if (items.length > 0) {
+                const stickToBottom = isNearBottom();
 
-            const placeholder = document.getElementById('chatPlaceholder');
-            if (placeholder) { placeholder.remove(); }
+                removePlaceholder();
+                items.forEach(function (item) {
+                    if (Number(item.id) > lastMessageId) { appendMessage(item); }
+                });
 
-            items.forEach(function (item) {
-                if (Number(item.id) > lastMessageId) {
-                    appendMessage(item);
-                    lastMessageId = Number(item.id);
-                }
-            });
+                if (stickToBottom) { scrollToBottom(true); }
+            }
 
-            if (nearBottom) { scrollToBottom(); }
+            setHandled(Boolean(payload.handled_by_cs));
+
         } catch (error) {
-            console.error('Pembaruan chat gagal:', error);
+            /* Gagal sementara (koneksi/sesi): coba lagi pada interval berikutnya. */
         } finally {
             pollPending = false;
         }
     }
 
-    window.setInterval(pollMessages, 5000);
+    /* ---------- Mulai ---------- */
 
-    document.addEventListener('visibilitychange', function () {
-        if (!document.hidden) { pollMessages(); }
-    });
+    scrollToBottom(false);
+    updateCharacterCount();
+    autoResize();
+
+    if (CHAT.ready) {
+        window.setInterval(pollMessages, Number(CHAT.pollInterval) || 5000);
+
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) { pollMessages(); }
+        });
+    }
 
 });
 
