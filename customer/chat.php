@@ -862,6 +862,136 @@ function yenaBillDetails(mysqli $conn, array $customer): string
 
 /*
 |--------------------------------------------------------------------------
+| YENA PINTAR (tanpa AI)
+| Mengenali pertanyaan umum dari kata kunci dan menjawab langsung dari
+| data akun. Tetap berfungsi walaupun API key AI belum diisi.
+|--------------------------------------------------------------------------
+*/
+
+function yenaSmartAnswer(mysqli $conn, array $customer, array $contacts, string $text): ?string
+{
+    $t   = mb_strtolower(trim($text), 'UTF-8');
+    $has = static function (string $pattern) use ($t): bool {
+        return preg_match($pattern, $t) === 1;
+    };
+
+    $name      = trim((string) ($customer['nama'] ?? $customer['name'] ?? ''));
+    $firstName = (string) (preg_split('/\s+/u', $name !== '' ? $name : 'Kak')[0] ?? 'Kak');
+    $cid       = trim((string) ($customer['cid'] ?? ''));
+    $package   = trim((string) ($customer['chat_paket'] ?? $customer['nama_paket'] ?? ''));
+    $address   = trim((string) ($customer['alamat'] ?? $customer['address'] ?? ''));
+    $region    = detectRegion($customer);
+    $menuHint  = "\n\nKetik 0 untuk melihat menu utama.";
+
+    // Sapaan
+    if (mb_strlen($t) <= 30 && $has('/^(hai|halo|hallo|hello|hi|hei|pagi|siang|sore|malam|selamat (pagi|siang|sore|malam)|assalamualaikum|permisi|p)\b/u')) {
+        return "Halo, {$firstName}! 👋 Ada yang bisa YeNa bantu?\n"
+            . "Anda bisa langsung bertanya, misalnya \"berapa tagihan saya?\" atau \"CID saya berapa?\".\n\n"
+            . yenaMenu();
+    }
+
+    // Terima kasih
+    if (mb_strlen($t) <= 40 && $has('/(terima ?kasih|makasih|thanks|thank you|thx|tengkyu|ok(e|ay)? ?(sip|siap|makasih)?$|siap$|sip$)/u')) {
+        return "Sama-sama, {$firstName}! 😊 Senang bisa membantu. Jika ada pertanyaan lain, silakan ketik saja." . $menuHint;
+    }
+
+    // CID / nomor pelanggan
+    if ($has('/\b(cid|nomor pelanggan|no\.? ?pelanggan|id pelanggan|nomer pelanggan|customer id|kode pelanggan)\b/u')) {
+        return $cid !== ''
+            ? "CID (Nomor Pelanggan) Anda adalah: {$cid} 🆔\nGunakan CID ini saat melakukan pembayaran atau menghubungi petugas." . $menuHint
+            : "CID belum tercatat pada akun Anda. Customer Care dapat membantu memeriksanya.\n\n"
+                . yenaSupportMessage('care', $region, $contacts, $customer);
+    }
+
+    // Cara / metode pembayaran
+    if ($has('/(cara|metode|bisa) (bayar|pembayaran)|bayar (lewat|pakai|pake|via|di ?mana)|virtual account|\bva\b|qris|\bovo\b|\bdana\b|gopay|transfer/u')) {
+        return "Pembayaran tagihan Yesnet bisa melalui:\n"
+            . "🏦 Virtual Account: BCA, Mandiri, BNI\n"
+            . "📱 E-wallet: OVO, DANA, GoPay\n"
+            . "🔳 QRIS\n\n"
+            . "Bayar di sini:\nhttps://www.sinaralamabadi.com/tagihan\n"
+            . "Jangan lupa cantumkan CID Anda" . ($cid !== '' ? " ({$cid})" : '') . '.' . $menuHint;
+    }
+
+    // Tagihan
+    if ($has('/tagih|bayar|jatuh tempo|invoice|billing|tunggak|lunas|biaya bulan|berapa yang harus/u')) {
+        return "Berikut tagihan terbaru Anda:\n\n"
+            . yenaBillDetails($conn, $customer)
+            . "\n\nBayar di sini:\nhttps://www.sinaralamabadi.com/tagihan" . $menuHint;
+    }
+
+    // Gangguan internet
+    if (
+        $has('/(internet|wifi|wi-fi|koneksi|jaringan|sinyal|modem|router).*(mati|lemot|lambat|putus|gangguan|error|down|tidak bisa|gak bisa|ga bisa|gabisa|nggak bisa|ngga bisa|merah)/u') ||
+        $has('/(mati|lemot|lambat|putus|gangguan|error|down).*(internet|wifi|koneksi|jaringan)/u') ||
+        $has('/gangguan|lemot|\blos\b|lampu merah|no internet|tidak ada internet/u')
+    ) {
+        return "Maaf atas ketidaknyamanannya 🙏 Coba langkah berikut dulu:\n"
+            . "1. Matikan modem 30 detik, lalu nyalakan kembali.\n"
+            . "2. Cek kabel ke modem tidak longgar, dan lihat apakah lampu LOS menyala merah.\n"
+            . "3. Kurangi jumlah perangkat yang terhubung.\n"
+            . "4. Pastikan tagihan sudah dibayar agar layanan tidak terisolir.\n\n"
+            . "Masih bermasalah? Ketik 2 untuk membuat Laporan Gangguan, atau hubungi langsung:\n\n"
+            . yenaSupportMessage('tech', $region, $contacts, $customer);
+    }
+
+    // Daftar / harga / ganti paket
+    if ($has('/(daftar|harga|pilihan|list|upgrade|ganti|naik|turun|pindah).*paket|paket.*(apa saja|tersedia|harga|murah|lain|terbaru)|berlangganan|pasang baru/u')) {
+        return "Pilihan paket dan harganya bisa dilihat di sini:\n"
+            . "https://www.sinaralamabadi.com/paket.php?mode=direct\n\n"
+            . "Untuk ganti / upgrade paket, silakan hubungi Customer Care:\n\n"
+            . yenaSupportMessage('care', $region, $contacts, $customer);
+    }
+
+    // Paket saat ini
+    if ($has('/paket|kecepatan|speed|mbps|bandwidth/u')) {
+        return 'Paket layanan Anda saat ini: ' . yenaValue($package) . " 📦\n"
+            . "Ingin melihat paket lain? Buka https://www.sinaralamabadi.com/paket.php?mode=direct" . $menuHint;
+    }
+
+    // Status langganan
+    if ($has('/status (langganan|layanan|akun|internet)|(langganan|layanan|akun).*(aktif|isolir|diputus|terputus)|kenapa (di)?isolir/u')) {
+        $labels = [
+            'active'             => 'Aktif ✅',
+            'pending'            => 'Menunggu pemasangan ⏳',
+            'suspended'          => 'Ditangguhkan / terisolir ⚠️',
+            'terminated'         => 'Berakhir',
+            'belum_berlangganan' => 'Belum berlangganan',
+        ];
+        $status = normalizeSubscriptionStatus($customer['status_langganan'] ?? '');
+
+        return 'Status langganan Anda: ' . ($labels[$status] ?? $status)
+            . ($status === 'suspended' ? "\n\nLayanan biasanya terisolir karena tagihan belum dibayar. Ketik 1 untuk cek tagihan." : '')
+            . $menuHint;
+    }
+
+    // Alamat
+    if ($has('/alamat/u')) {
+        return 'Alamat pemasangan yang terdaftar: ' . yenaValue($address) . " 📍\n"
+            . 'Jika ingin mengubah atau pindah alamat, silakan hubungi Customer Care:' . "\n\n"
+            . yenaSupportMessage('care', $region, $contacts, $customer);
+    }
+
+    // Nama akun
+    if ($has('/nama (saya|akun|pelanggan)|atas nama|akun (saya|siapa)/u')) {
+        return 'Akun ini terdaftar atas nama: ' . yenaValue($name) . ' 👤' . $menuHint;
+    }
+
+    // Minta bicara dengan petugas
+    if ($has('/\b(cs|customer care|customer service|admin|petugas|operator|manusia|teknisi|call center)\b|hubungi|kontak|nomor (wa|whatsapp|telepon|telp|hp)/u')) {
+        return "Tentu, berikut kontak petugas kami:\n\n"
+            . yenaSupportMessage('care', $region, $contacts, $customer)
+            . "\n(tagihan, pendaftaran, pertanyaan umum)\n\n"
+            . yenaSupportMessage('tech', $region, $contacts, $customer)
+            . "\n(internet mati / lambat, WiFi, modem)";
+    }
+
+    return null;
+}
+
+
+/*
+|--------------------------------------------------------------------------
 | YENA AI (Claude API)
 | Menjawab pertanyaan bebas customer berdasarkan data akun, tagihan,
 | paket, FAQ, dan kontak. Bila AI belum diatur / gagal, YeNa kembali
@@ -1210,13 +1340,17 @@ function processYenaMessage(
     $detected = detectRegion($customer);
     $region   = (string) ($flow['region'] ?? $detected);
 
-    // Pertanyaan bebas (bukan nomor menu) dijawab AI bila tersedia.
-    $tryAi = static function () use ($askAi, $answer): ?array {
-        if ($askAi === null || !preg_match('/\p{L}.*\p{L}.*\p{L}/su', $answer)) {
+    // Pertanyaan bebas (bukan nomor menu): AI dulu (bila aktif), lalu YeNa pintar tanpa AI.
+    $tryAi = static function () use ($askAi, $answer, $conn, $customer, $contacts): ?array {
+        if (!preg_match('/\p{L}.*\p{L}/su', $answer)) {
             return null;
         }
 
-        $reply = $askAi($answer);
+        $reply = $askAi !== null ? $askAi($answer) : null;
+
+        if ($reply === null) {
+            $reply = yenaSmartAnswer($conn, $customer, $contacts, $answer);
+        }
 
         return $reply !== null ? [$reply, ['step' => 'menu']] : null;
     };
