@@ -9,6 +9,36 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 /*
+ * Cadangan helper. Fungsi asli dari config/app.php SELALU dipakai jika ada;
+ * versi di bawah hanya aktif bila config belum memuatnya, supaya halaman tidak error.
+ */
+if (!function_exists('rupiah')) {
+    function rupiah($v): string { return 'Rp' . number_format((float) $v, 0, ',', '.'); }
+}
+if (!function_exists('packagePriceDetails')) {
+    function packagePriceDetails(array $row): array {
+        $h = 0.0;
+        foreach (['harga', 'harga_bulanan', 'price', 'tarif'] as $k) {
+            if (isset($row[$k]) && is_numeric($row[$k])) { $h = (float) $row[$k]; break; }
+        }
+        return ['harga_normal' => $h, 'harga_akhir' => $h, 'diskon' => 0, 'promo_aktif' => false, 'promo_jenis' => '', 'promo_nilai' => 0];
+    }
+}
+if (!function_exists('subscriptionPromoPlans')) {
+    function subscriptionPromoPlans(): array { return []; }
+}
+if (!function_exists('subscriptionPromoDetails')) {
+    function subscriptionPromoDetails(float $harga, string $code): array {
+        $plans = subscriptionPromoPlans();
+        $p = $plans[$code] ?? ['bayar_bulan' => 1, 'total_bulan' => 1];
+        $normal = $harga * (int) $p['total_bulan'];
+        $bayar  = $harga * (int) $p['bayar_bulan'];
+        return ['harga_normal' => $normal, 'total_bayar' => $bayar, 'hemat' => $normal - $bayar,
+                'persentase_hemat' => $normal > 0 ? ($normal - $bayar) / $normal * 100 : 0];
+    }
+}
+
+/*
  * Cari lokasi halaman aplikasi secara otomatis: di folder website (root) atau di folder customer/.
  * Jadi tautan tetap benar walau file coverage/paket/pembayaran/login ada di salah satu folder itu.
  */
@@ -35,14 +65,29 @@ $email     = 'yesnet_official@yesnet.net.id';
 $alamatJakarta  = 'Gedung Cyber 1, Lantai 10, Jl. Kuningan Barat No. 8, Jakarta Selatan, 12710';
 $alamatSurabaya = 'Wilayah layanan Surabaya dan sekitarnya, Jawa Timur';
 
-/* Wilayah yang tersedia. Tambahkan kota baru di sini jika perlu (juga di tabel paket_harga_wifi). */
-$wilayahList = ['jakarta' => 'Jakarta', 'surabaya' => 'Surabaya'];
+/* Media sosial resmi. Ganti '#' dengan URL halaman resmi YesNet. */
+$sosmed = [
+    'facebook'  => ['label' => 'Facebook',  'icon' => 'fa-facebook-f', 'url' => '#'],
+    'instagram' => ['label' => 'Instagram', 'icon' => 'fa-instagram',  'url' => 'https://www.instagram.com/yesnet.id/'],
+    'youtube'   => ['label' => 'YouTube',   'icon' => 'fa-youtube',    'url' => '#'],
+    'whatsapp'  => ['label' => 'WhatsApp',  'icon' => 'fa-whatsapp',   'url' => ''], /* diisi otomatis dari $waUrl */
+];
+
+/*
+ * Wilayah yang tersedia. Kunci 'surabaya' dipertahankan agar tautan lama (?wilayah=surabaya,
+ * pilih_paket.php, biodata.php) tetap berfungsi; di layar ditampilkan sebagai Jawa Timur (JATIM).
+ */
+$wilayahList = ['jakarta' => 'Jakarta', 'surabaya' => 'Jawa Timur'];
+$wilayahKode = ['jakarta' => 'JAKARTA', 'surabaya' => 'JATIM'];
+$wilayahAlias = ['jatim' => 'surabaya', 'jawa timur' => 'surabaya', 'jawa-timur' => 'surabaya', 'sidoarjo' => 'surabaya', 'dki' => 'jakarta', 'dki jakarta' => 'jakarta'];
 $wilayahDipilih = strtolower(trim((string)($_GET['wilayah'] ?? 'jakarta')));
+$wilayahDipilih = $wilayahAlias[$wilayahDipilih] ?? $wilayahDipilih;
 if (!isset($wilayahList[$wilayahDipilih])) { $wilayahDipilih = 'jakarta'; }
 $namaWilayah = $wilayahList[$wilayahDipilih];
 $alamat = $wilayahDipilih === 'surabaya' ? $alamatSurabaya : $alamatJakarta;
 
 $waUrl     = 'https://wa.me/' . $waNumber . '?text=' . rawurlencode('Halo YesNet, saya ingin berlangganan internet. Mohon info paket yang tersedia untuk alamat saya.');
+$sosmed['whatsapp']['url'] = $waUrl;
 
 $cssVer = @filemtime(__DIR__ . '/landing.css') ?: 1;
 $jsVer  = @filemtime(__DIR__ . '/assets/js/landing.js') ?: 1;
@@ -75,6 +120,18 @@ try {
 } catch (Throwable $e) {
     error_log('Landing paket: ' . $e->getMessage());
 }
+
+/*
+ * FILTER TAMPILAN (hanya di halaman ini, database TIDAK diubah):
+ * tampilkan paket YESFUN ke atas saja. YESLITE, YESECO, YESHOME disembunyikan.
+ * Paket yang tidak ada di database suatu wilayah (mis. YESGALAXY di Jakarta) otomatis tidak muncul.
+ * Untuk menampilkan paket lain, cukup tambahkan namanya ke daftar ini.
+ */
+$paketDitampilkan = ['YESFUN', 'YESPLUS', 'YESMAX', 'YESPOWER', 'YESGALAXY'];
+$daftarPaket = array_values(array_filter($daftarPaket, static function ($row) use ($paketDitampilkan) {
+    $nama = strtoupper(preg_replace('/\s+/', '', (string) ($row['nama_paket'] ?? '')));
+    return in_array($nama, $paketDitampilkan, true);
+}));
 
 /*
  * Harga per wilayah: jika tabel paket_harga_wifi tersedia, deteksi nama kolom umum.
@@ -165,11 +222,14 @@ foreach ($daftarPaket as $i => $row) {
             break;
         }
     }
-    $mbps = (int) ($speedByRegion[$wilayahDipilih] ?? ($row['speed_mbps'] ?? 0));
+    $mbps = (int) ($row['speed_mbps'] ?? 0);
     $paket[] = [
         'id'    => $pid,
         'nama'  => (string) ($row['nama_paket'] ?? ('Paket ' . ($i + 1))),
-        'desc'  => $desc !== '' ? $desc : $descDefault[min($i, 3)],
+        'desc'  => $desc,
+        'wilayah' => isset($wilayahList[$rowRegion]) ? $rowRegion : '',
+        'unggulan' => strtoupper(trim($namaAsli)) === 'YESFUN',
+        'bar'   => 0,
         'mbps'  => $mbps,
         'speed' => $speedByRegion,
         'harga' => $harga,
@@ -181,56 +241,102 @@ foreach ($daftarPaket as $i => $row) {
     ];
 }
 
-/* Tampilkan maksimal empat paket database per wilayah, dari kecepatan terendah. */
-$paketTerpilih = [];
-foreach (array_keys($wilayahList) as $wl) {
-    $rank = 0;
-    foreach ($paket as $i => $p) {
-        if (!$p['avail'][$wl] || $rank >= 4) {
-            continue;
-        }
-        $paket[$i]['icon'] = $ikonRank[$rank];
-        $paket[$i]['kelas'] = $rank === 1 ? 'popular' : ($rank === 2 ? 'premium' : ($rank === 3 ? 'business' : ''));
-        $paketTerpilih[$p['id']] = true;
-        $maxMbps = max($maxMbps, $p['mbps']);
-        $rank++;
-    }
-}
-$paket = array_values(array_filter($paket, static function ($p) use ($paketTerpilih) {
-    return isset($paketTerpilih[$p['id']]);
+/*
+ * SEMUA paket aktif per wilayah ditampilkan, urut kecepatan terendah -> tertinggi
+ * (tidak lagi dibatasi 4 paket). Data tetap 100% dari tabel paket_wifi.
+ */
+usort($paket, static function ($a, $b) {
+    return [$a['mbps'], $a['id']] <=> [$b['mbps'], $b['id']];
+});
+$paket = array_values(array_filter($paket, static function ($p) {
+    return in_array(true, $p['avail'], true);
 }));
 
-$jumlahTampil = 0;
-foreach ($paket as $p) { if ($p['avail'][$wilayahDipilih]) $jumlahTampil++; }
+$paketPerWilayah = [];   // [wilayah] => daftar index $paket
+$maxPerWilayah   = [];   // [wilayah] => kecepatan tertinggi
+foreach (array_keys($wilayahList) as $wl) {
+    $paketPerWilayah[$wl] = [];
+    $maxPerWilayah[$wl] = 1;
+    foreach ($paket as $i => $p) {
+        if ($p['avail'][$wl]) {
+            $paketPerWilayah[$wl][] = $i;
+            $maxPerWilayah[$wl] = max($maxPerWilayah[$wl], $p['mbps']);
+        }
+    }
+    $n = count($paketPerWilayah[$wl]);
+    foreach ($paketPerWilayah[$wl] as $rank => $i) {
+        $tier = $n > 1 ? min(3, (int) floor($rank / $n * 4)) : 0;
+        $paket[$i]['icon']  = $ikonRank[$tier];
+        $paket[$i]['kelas'] = $tier === 3 ? 'business' : ($tier === 2 ? 'premium' : '');
+        if ($paket[$i]['desc'] === '') $paket[$i]['desc'] = $descDefault[$tier];
+        /* skala akar agar 10 Mbps vs 1000 Mbps tetap terbaca di speed bar */
+        $paket[$i]['bar'] = max(6, (int) round(sqrt($paket[$i]['mbps'] / $maxPerWilayah[$wl]) * 100));
+    }
+    $maxMbps = max($maxMbps, $maxPerWilayah[$wl]);
+}
 
-/* Pemilih kebutuhan -> paket menurut urutan kecepatan (terendah ke tertinggi) */
+$jumlahTampil = count($paketPerWilayah[$wilayahDipilih]);
+$jumlahPerWilayah = array_map('count', $paketPerWilayah);
+
 $paketWilayahDipilih = array_values(array_filter($paket, static function ($p) use ($wilayahDipilih) {
     return $p['avail'][$wilayahDipilih];
 }));
-$pickId = static function (int $rank) use ($paketWilayahDipilih): int {
-    return $paketWilayahDipilih ? $paketWilayahDipilih[min($rank, count($paketWilayahDipilih) - 1)]['id'] : 0;
-};
+
+/* YESFUN = paket unggulan (satu per wilayah, langsung dari database) */
+$yesfunList = array_values(array_filter($paket, static function ($p) { return $p['unggulan']; }));
+
+/* Pemilih kebutuhan -> rekomendasi dihitung untuk SETIAP wilayah, jadi tetap benar saat wilayah diganti */
+$pickIds = [];
+foreach (array_keys($wilayahList) as $wl) {
+    $list = $paketPerWilayah[$wl];
+    $n = count($list);
+    if (!$n) { $pickIds[$wl] = [0, 0, 0, 0]; continue; }
+    $yf = null;
+    foreach ($list as $i) { if ($paket[$i]['unggulan']) $yf = $i; }
+    $idx = [
+        $list[0],
+        $list[min($n - 1, (int) floor(($n - 1) * 0.35))],
+        $list[min($n - 1, (int) floor(($n - 1) * 0.6))],
+        $list[$n - 1],
+    ];
+    $pickIds[$wl] = array_map(static function ($i) use ($paket) { return (int) $paket[$i]['id']; }, $idx);
+}
 $kebutuhan = [
-    [$pickId(0), 'Browsing & Sosmed',  'globe'],
-    [$pickId(1), 'Keluarga',           'users'],
-    [$pickId(2), 'Streaming & Gaming', 'play'],
-    [$pickId(3), 'Bisnis & Kantor',    'briefcase'],
+    [0, 'Browsing & Sosmed',  'globe'],
+    [1, 'Keluarga',           'users'],
+    [2, 'Streaming & Gaming', 'play'],
+    [3, 'Bisnis & Kantor',    'briefcase'],
 ];
 
-/* YESFUN tampil pertama tanpa mengubah urutan paket lain maupun rekomendasi kebutuhan. */
-$yesfun = [];
-$paketLain = [];
-foreach ($paket as $p) {
-    if (strtoupper(trim($p['nama'])) === 'YESFUN') {
-        $yesfun[] = $p;
-    } else {
-        $paketLain[] = $p;
+/* Promo: paket dengan diskon bulanan aktif + paket promo berlangganan */
+$promoPaket = array_values(array_filter($paket, static function ($p) { return !empty($p['pricing']['promo_aktif']); }));
+$promoPlans = subscriptionPromoPlans();
+$promoTerbaik = null;
+foreach ($promoPlans as $code => $plan) {
+    $total = max(1, (int) ($plan['total_bulan'] ?? 1));
+    $persen = (int) ($plan['bonus_bulan'] ?? 0) / $total * 100;
+    if ($promoTerbaik === null || $persen > $promoTerbaik['persen']) {
+        $promoTerbaik = ['code' => $code, 'persen' => $persen] + $plan;
     }
 }
-$paket = array_merge($yesfun, $paketLain);
+
+/* Label promo diskon bulanan (dipakai kartu paket & sorotan YESFUN) */
+$promoLabel = static function (array $p): string {
+    $pr = $p['pricing'];
+    if (($pr['promo_jenis'] ?? '') === 'persentase') {
+        return rtrim(rtrim(number_format((float) ($pr['promo_nilai'] ?? 0), 2, ',', '.'), '0'), ',') . '% OFF';
+    }
+    return 'Hemat ' . rupiah($pr['diskon'] ?? 0);
+};
+$pilihUrl = static function (array $p, string $wl): string {
+    return appUrl('pilih_paket.php') . '?paket=' . (int) $p['id'] . '&wilayah=' . rawurlencode($wl);
+};
 
 $formatSpeed = static function (int $mbps): string {
-    return $mbps === 1000 ? '1 Gbps' : number_format($mbps, 0, ',', '.') . ' Mbps';
+    return number_format($mbps, 0, ',', '.') . ' Mbps';
+};
+$formatGbps = static function (int $mbps): string {
+    return $mbps >= 1000 ? rtrim(rtrim(number_format($mbps / 1000, 1, ',', '.'), '0'), ',') . ' Gbps' : '';
 };
 
 $fitur = [
@@ -259,7 +365,7 @@ $pintas = [
 $faq = [
     ['Bagaimana cara berlangganan YesNet?', 'Isi biodata terlebih dahulu agar data Anda tercatat, lanjutkan cek coverage, pilih paket jika jaringan tersedia, lalu ikuti proses pemesanan. Setelah data diverifikasi, tim kami melakukan survei dan menjadwalkan instalasi.'],
     ['Apakah ada biaya instalasi?', 'Semua paket sudah termasuk instalasi gratis dan WiFi router.'],
-    ['Apakah harga paket sama di Jakarta dan Surabaya?', 'Harga dan ketersediaan paket mengikuti wilayah. Pilih Jakarta atau Surabaya di bagian Paket untuk melihat daftar yang berlaku.'],
+    ['Apakah harga paket sama di Jakarta dan Jawa Timur?', 'Harga, kecepatan, dan ketersediaan paket mengikuti wilayah. Pilih Jakarta atau Jawa Timur (JATIM) di bagian Promo atau Paket untuk melihat daftar yang berlaku.'],
     ['Bagaimana promo berlangganan dihitung?', 'Harga normal dihitung dari tarif bulanan paket dikalikan seluruh bulan layanan. Tagihan hanya mencakup bulan yang dibayar; bulan bonus tidak dikenakan biaya.'],
     ['Bagaimana jika alamat saya belum terjangkau?', 'Anda dapat mengirim form request melalui halaman Cek Coverage agar area Anda dapat kami pertimbangkan.'],
     ['Paket mana yang cocok untuk saya?', 'Untuk browsing dan sosmed, paket dengan kecepatan lebih rendah sudah cukup. Untuk keluarga, streaming, dan gaming, pilih kecepatan yang lebih tinggi. Gunakan pemilih kebutuhan di bagian Paket untuk rekomendasi cepat.'],
@@ -286,6 +392,10 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<!-- Logo resmi media sosial (Font Awesome Brands, hanya set brand agar ringan) -->
+<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/fontawesome.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/brands.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
 <link rel="stylesheet" href="landing.css?v=<?= $cssVer ?>">
 <script>
 (function (d) {
@@ -296,7 +406,7 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
 })(document.documentElement);
 </script>
 </head>
-<body data-region="<?= e($wilayahDipilih) ?>">
+<body data-region="<?= e($wilayahDipilih) ?>" data-region-names="<?= e(json_encode($wilayahList)) ?>">
 
 <a class="skip-link" href="#paket">Lewati ke paket</a>
 
@@ -353,8 +463,8 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
     <nav class="nav-center" id="menu" aria-label="Menu utama">
       <a href="#home" class="active">Home</a>
       <a href="#keunggulan">Keunggulan</a>
-      <a href="#paket">Paket</a>
       <a href="#promo">Promo</a>
+      <a href="#paket">Paket</a>
       <a href="#alur">Cara Daftar</a>
       <a href="#faq">FAQ</a>
       <a href="#kontak">Kontak</a>
@@ -413,13 +523,13 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
 
         <div class="speed-card">
           <div class="sc-top"><span>Kecepatan hingga</span><em>Fiber Optic</em></div>
-          <div class="sc-num"><b><?= e($formatSpeed($maxMbps)) ?></b></div>
+          <div class="sc-num"><b><?= e($formatGbps($maxMbps) ?: $formatSpeed($maxMbps)) ?></b></div>
           <div class="sc-bars" aria-hidden="true">
             <?php foreach ([38,62,48,80,56,92,70,100,64,84,52,76] as $k => $h): ?><i style="--h:<?= $h ?>%;--d:<?= round($k * 0.12, 2) ?>s"></i><?php endforeach; ?>
           </div>
         </div>
       </div>
-      <div class="float-chip c1"><i><?= ic('bolt') ?></i><div><strong>Hingga <?= e($formatSpeed($maxMbps)) ?></strong><small>Fiber optic</small></div></div>
+      <div class="float-chip c1"><i><?= ic('bolt') ?></i><div><strong>Hingga <?= e($formatGbps($maxMbps) ?: $formatSpeed($maxMbps)) ?></strong><small>Fiber optic</small></div></div>
       <div class="float-chip c2"><i class="ok"><?= ic('check') ?></i><div><strong>Instalasi Gratis</strong><small>Semua paket</small></div></div>
       <div class="float-chip c3"><i class="vi"><?= ic('shield') ?></i><div><strong>Jaringan Stabil</strong><small>Siap 24/7</small></div></div>
     </div>
@@ -431,11 +541,16 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
   <div class="strip-track">
     <?php for ($copy = 0; $copy < 2; $copy++): ?>
     <div class="strip-group"<?= $copy ? ' aria-hidden="true"' : '' ?>>
-      <?php if ($promoPaket): foreach ($promoPaket as $pr): ?>
-      <span class="strip-item"><?= ic('gift') ?><em><?= e($pr['nama']) ?></em>Hemat <?= e(rupiah($pr['pricing']['diskon'])) ?>/bulan</span>
-      <?php endforeach; else: ?>
+      <?php foreach ($promoPlans as $plan): ?>
+      <span class="strip-item"><?= ic('gift') ?><em><?= e($plan['nama'] ?? 'Promo') ?></em>Bayar <?= (int) ($plan['bayar_bulan'] ?? 0) ?> bulan, gratis <?= (int) ($plan['bonus_bulan'] ?? 0) ?> bulan</span>
+      <?php endforeach; ?>
+      <?php foreach ($promoPaket as $pr): ?>
+      <span class="strip-item js-region-item" data-avail="<?= e($pr['wilayah']) ?>"<?= $pr['avail'][$wilayahDipilih] ? '' : ' hidden' ?>><?= ic('tag') ?><em><?= e($pr['nama']) ?></em><?= e($promoLabel($pr)) ?> per bulan</span>
+      <?php endforeach; ?>
+      <?php if (!$promoPlans && !$promoPaket): ?>
       <span class="strip-item"><?= ic('gift') ?><em>YESNET</em>Promo paket diperbarui secara berkala</span>
       <?php endif; ?>
+      <span class="strip-item"><?= ic('check') ?><em>Gratis</em>Instalasi &amp; WiFi router di semua paket</span>
     </div>
     <?php endfor; ?>
   </div>
@@ -460,125 +575,92 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
   </div>
 </section>
 
-<!-- PAKET -->
-<section id="paket" class="section packages-section">
-  <div class="container">
-    <div class="section-heading reveal">
-      <span class="section-label">Paket Internet</span>
-      <h2>Pilih Paket yang <span class="grad">Sesuai Kebutuhan</span> Anda</h2>
-      <p>Semua paket sudah termasuk Internet Unlimited, WiFi Router, dan Instalasi Gratis.</p>
-    </div>
-
-    <!-- Filter wilayah: langsung berubah tanpa memuat ulang halaman (tautan tetap berfungsi tanpa JavaScript) -->
-    <div class="region-picker reveal" role="group" aria-label="Pilih wilayah paket">
-      <div class="region-picker-title"><?= ic('pin') ?>Pilih wilayah pemasangan</div>
+<?php
+/* Pemilih wilayah dipakai di bagian Promo dan Paket; keduanya otomatis sinkron lewat landing.js. */
+$regionPicker = static function (string $judul) use ($wilayahList, $wilayahKode, $wilayahDipilih, $jumlahPerWilayah) {
+    ob_start(); ?>
+    <div class="region-picker reveal" role="group" aria-label="<?= e($judul) ?>">
+      <div class="region-picker-title"><?= ic('pin') ?><?= e($judul) ?></div>
       <div class="region-picker-options">
         <?php foreach ($wilayahList as $kode => $nama): ?>
-        <a class="region-btn<?= $wilayahDipilih === $kode ? ' active' : '' ?>" href="?wilayah=<?= e($kode) ?>#paket" data-region="<?= e($kode) ?>" aria-pressed="<?= $wilayahDipilih === $kode ? 'true' : 'false' ?>"><?= ic('pin') ?><?= e($nama) ?></a>
+        <a class="region-btn<?= $wilayahDipilih === $kode ? ' active' : '' ?>" href="?wilayah=<?= e($kode) ?>#paket" data-region="<?= e($kode) ?>" aria-pressed="<?= $wilayahDipilih === $kode ? 'true' : 'false' ?>"><?= ic('pin') ?><span><?= e($nama) ?></span><small class="rb-code"><?= e($wilayahKode[$kode] ?? strtoupper($kode)) ?> · <?= (int) ($jumlahPerWilayah[$kode] ?? 0) ?> paket</small></a>
         <?php endforeach; ?>
       </div>
-      <p class="region-caption" id="region-caption" aria-live="polite">Menampilkan <strong><?= (int) $jumlahTampil ?> paket</strong> untuk wilayah <strong><?= e($namaWilayah) ?></strong>.</p>
+      <p class="region-caption" data-region-caption aria-live="polite">Menampilkan <strong><?= (int) ($jumlahPerWilayah[$wilayahDipilih] ?? 0) ?> paket</strong> untuk wilayah <strong><?= e($wilayahList[$wilayahDipilih]) ?></strong>.</p>
     </div>
+    <?php return ob_get_clean();
+};
+?>
 
-    <?php if ($paketWilayahDipilih): ?>
-    <div class="picker reveal">
-      <div class="picker-title"><?= ic('sparkle') ?>Bingung memilih? Pilih kebutuhan Anda:</div>
-      <div class="chips" role="group" aria-label="Kebutuhan internet">
-        <?php foreach ($kebutuhan as $k): ?>
-        <button type="button" class="chip" data-pick="<?= e($k[0]) ?>" aria-pressed="false"><?= ic($k[2]) ?><?= e($k[1]) ?></button>
-        <?php endforeach; ?>
-      </div>
-      <p class="picker-result" id="pick-result" aria-live="polite"></p>
-    </div>
-    <?php endif; ?>
-
-    <div class="packages-grid">
-      <?php foreach ($paket as $p): ?>
-      <article class="package-card reveal tilt <?= e($p['kelas']) ?>"
-        data-id="<?= e($p['id']) ?>" data-name="<?= e($p['nama']) ?>" data-speed="<?= (int)$p['mbps'] ?>"
-        data-price="<?= e($p['harga'][$wilayahDipilih] ?? '') ?>" data-region="<?= e($wilayahDipilih) ?>"
-        data-price-normal="<?= e((string) $p['pricing']['harga_normal']) ?>"
-        data-price-promo="<?= e((string) $p['pricing']['harga_akhir']) ?>"
-        data-promo-active="<?= !empty($p['pricing']['promo_aktif']) ? '1' : '0' ?>"
-        data-promo-label="<?= e($p['pricing']['promo_jenis'] === 'persentase'
-            ? rtrim(rtrim(number_format((float) $p['pricing']['promo_nilai'], 2, ',', '.'), '0'), ',') . '% OFF'
-            : 'Hemat ' . rupiah($p['pricing']['diskon'])) ?>"
-        data-avail="<?= e(implode(' ', array_keys(array_filter($p['avail'])))) ?>"
-        <?php foreach ($wilayahList as $kode => $nama): ?>data-price-<?= e($kode) ?>="<?= e($p['harga'][$kode] ?? '') ?>" data-raw-<?= e($kode) ?>="<?= e($p['raw'][$kode] ?? '') ?>" data-speed-<?= e($kode) ?>="<?= (int)($p['speed'][$kode] ?? $p['mbps']) ?>" <?php endforeach; ?>
-        <?= $p['avail'][$wilayahDipilih] ? '' : 'hidden' ?>>
-        <?php if ($p['kelas'] === 'popular'): ?><div class="popular-label">Paling Populer</div><?php endif; ?>
-        <div class="package-top">
-          <div class="package-icon"><?= ic($p['icon']) ?></div>
-          <div><h3><?= e($p['nama']) ?></h3><small><?= e($p['desc']) ?></small></div>
-        </div>
-        <div class="package-speed"><?= ic('wifi') ?><span><?= e($formatSpeed((int) $p['mbps'])) ?></span></div>
-        <div class="speed-bar" aria-hidden="true"><i style="--w:<?= min(100, round($p['mbps'] / $maxMbps * 100)) ?>%"></i></div>
-        <div class="package-price">
-          <?php if (!empty($p['pricing']['promo_aktif'])): ?>
-          <del class="price-normal"><?= e(rupiah($p['pricing']['harga_normal'])) ?></del>
-          <span class="discount-chip"><?= e($p['pricing']['promo_jenis'] === 'persentase'
-              ? rtrim(rtrim(number_format((float) $p['pricing']['promo_nilai'], 2, ',', '.'), '0'), ',') . '% OFF'
-              : 'Hemat ' . rupiah($p['pricing']['diskon'])) ?></span>
-          <strong class="price-current"><?= e(rupiah($p['pricing']['harga_akhir'])) ?></strong><small>/bulan</small>
-          <?php else: ?>
-            <?php $hg = $p['harga'][$wilayahDipilih] ?? null; if ($hg !== null): ?><span class="cur">Rp</span><?= e($hg) ?><small>/bulan</small><?php else: ?><span class="cur">Hubungi kami</span><?php endif; ?>
-          <?php endif; ?>
-        </div>
-        <a class="package-promo" href="#promo"><?= ic('gift') ?><?= !empty($p['pricing']['promo_aktif']) ? 'Lihat detail promo' : 'Lihat promo paket' ?></a>
-        <ul>
-          <li><?= ic('check') ?>Internet Unlimited</li>
-          <li><?= ic('check') ?>WiFi Router</li>
-          <li><?= ic('check') ?>Instalasi Gratis</li>
-        </ul>
-        <a href="<?= e(appUrl('pilih_paket.php')) ?>?paket=<?= (int)$p['id'] ?>&amp;wilayah=<?= e($wilayahDipilih) ?>" class="package-button" aria-label="Pilih paket <?= e($p['nama']) ?> wilayah <?= e($namaWilayah) ?>">Pilih Paket <?= ic('arrow') ?></a>
-      </article>
-      <?php endforeach; ?>
-    </div>
-
-    <div class="packages-empty" id="packages-empty"<?= $jumlahTampil ? ' hidden' : '' ?>>
-      <?= ic('pin') ?>
-      <h3>Paket untuk wilayah ini belum tersedia</h3>
-      <p>Hubungi tim kami untuk info paket dan jadwal pemasangan di wilayah Anda.</p>
-      <a href="<?= e($waUrl) ?>" class="btn btn-wa btn-sm" target="_blank" rel="noopener"><?= ic('chat') ?>Tanya lewat WhatsApp</a>
-    </div>
-
-    <p class="packages-note reveal">Butuh bantuan memilih? <a href="<?= e($waUrl) ?>" target="_blank" rel="noopener">Chat kami lewat WhatsApp</a></p>
-  </div>
-</section>
-
-<!-- PROMO -->
+<!-- PROMO (sengaja ditempatkan di atas daftar paket & YESFUN) -->
 <section id="promo" class="section promo-section">
   <div class="container">
     <div class="section-heading reveal">
       <span class="section-label">Promo Paket</span>
       <h2>Bayar Bulan Pilihan, <span class="grad">Nikmati Bonus Bulan</span></h2>
-      <p>Pilih paket dan simulasikan harga normal, total pembayaran, serta bulan gratis secara langsung.</p>
+      <p>Pilih wilayah dan paket, lalu lihat harga normal, total pembayaran, serta bulan gratis secara langsung.</p>
     </div>
 
-    <?php $promoPlans = subscriptionPromoPlans(); ?>
-    <?php if ($paketWilayahDipilih): ?>
-    <?php $promoDefaultPackage = $paketWilayahDipilih[0]; ?>
+    <div class="promo-banner reveal reveal-zoom">
+      <span class="pb-orb o1" aria-hidden="true"></span><span class="pb-orb o2" aria-hidden="true"></span><span class="pb-orb o3" aria-hidden="true"></span>
+      <div class="pb-text">
+        <span class="pb-tag"><?= ic('gift') ?>Promo Berlangganan YESNET</span>
+        <?php if ($promoTerbaik): ?>
+        <h3>Bayar <b><?= (int) $promoTerbaik['bayar_bulan'] ?> bulan</b>, gratis <b><?= (int) $promoTerbaik['bonus_bulan'] ?> bulan</b></h3>
+        <p>Hemat hingga <strong><?= e(number_format($promoTerbaik['persen'], 0, ',', '.')) ?>%</strong> dari harga normal. Berlaku untuk paket aktif di wilayah <strong data-region-name><?= e($namaWilayah) ?></strong>.</p>
+        <?php else: ?>
+        <h3>Internet fiber dengan <b>instalasi gratis</b></h3>
+        <p>Promo paket diperbarui secara berkala untuk wilayah <strong data-region-name><?= e($namaWilayah) ?></strong>.</p>
+        <?php endif; ?>
+        <div class="pb-actions">
+          <a href="#promo-simulator" class="btn btn-light"><?= ic('sparkle') ?>Simulasikan Promo</a>
+          <a href="#paket" class="btn btn-ghost">Lihat Semua Paket <?= ic('arrow') ?></a>
+        </div>
+      </div>
+      <?php if ($promoPlans): ?>
+      <ul class="pb-plans">
+        <?php foreach ($promoPlans as $code => $plan): ?>
+        <li class="pb-plan<?= $promoTerbaik && $promoTerbaik['code'] === $code ? ' best' : '' ?>">
+          <span class="pb-plan-name"><?= e($plan['nama'] ?? $code) ?></span>
+          <span class="pb-plan-math"><b><?= (int) $plan['bayar_bulan'] ?></b> bayar <i>+</i> <b><?= (int) $plan['bonus_bulan'] ?></b> gratis</span>
+          <span class="pb-plan-total"><?= (int) $plan['total_bulan'] ?> bulan layanan</span>
+        </li>
+        <?php endforeach; ?>
+      </ul>
+      <?php endif; ?>
+    </div>
+
+    <?= $regionPicker('Pilih wilayah pemasangan') ?>
+
+    <?php if ($paket && $promoPlans): ?>
+    <?php $promoDefaultPackage = $paketWilayahDipilih[0] ?? $paket[0]; ?>
     <div class="promo-simulator reveal" id="promo-simulator"
       data-region="<?= e($wilayahDipilih) ?>"
       data-biodata-url="<?= e(appUrl('biodata.php')) ?>">
-      <label class="promo-package-label" for="promo-package">Pilih paket internet</label>
-      <select id="promo-package" class="promo-package-select">
-        <?php foreach ($paket as $p): ?>
-          <option value="<?= (int) $p['id'] ?>"
-            data-name="<?= e($p['nama']) ?>"
-            data-mbps="<?= (int) $p['mbps'] ?>"
-            <?php foreach ($wilayahList as $kode => $nama): ?>
-              data-raw-<?= e($kode) ?>="<?= e((string) ($p['raw'][$kode] ?? '')) ?>"
+      <div class="promo-sim-head">
+        <div>
+          <label class="promo-package-label" for="promo-package">Pilih paket internet</label>
+          <select id="promo-package" class="promo-package-select">
+            <?php foreach ($paket as $p): ?>
+              <option value="<?= (int) $p['id'] ?>"
+                data-name="<?= e($p['nama']) ?>"
+                data-mbps="<?= (int) $p['mbps'] ?>"
+                <?php foreach ($wilayahList as $kode => $nama): ?>
+                  data-raw-<?= e($kode) ?>="<?= e((string) ($p['raw'][$kode] ?? '')) ?>"
+                <?php endforeach; ?>
+                data-avail="<?= e(implode(' ', array_keys(array_filter($p['avail'])))) ?>"
+                <?= empty($p['avail'][$wilayahDipilih]) ? 'disabled' : '' ?>
+                <?= (int) $p['id'] === (int) $promoDefaultPackage['id'] ? 'selected' : '' ?>>
+                <?= e($p['nama']) ?> · <?= e($formatSpeed((int) $p['mbps'])) ?> · <?= e($wilayahKode[$p['wilayah']] ?? '') ?>
+              </option>
             <?php endforeach; ?>
-            data-avail="<?= e(implode(' ', array_keys(array_filter($p['avail'])))) ?>"
-            <?= empty($p['avail'][$wilayahDipilih]) ? 'disabled' : '' ?>
-            <?= (int) $p['id'] === (int) $promoDefaultPackage['id'] ? 'selected' : '' ?>>
-            <?= e($p['nama']) ?> · <?= e($formatSpeed((int) $p['mbps'])) ?>
-          </option>
-        <?php endforeach; ?>
-      </select>
-      <p class="promo-monthly-rate" id="promo-monthly-rate">Tarif bulanan normal: <?= e(rupiah($promoDefaultPackage['pricing']['harga_normal'])) ?>/bulan</p>
-      <p class="promo-sim-hint">Simulasi memakai tarif bulanan normal dari database dan tidak menumpuk promo bulanan lainnya.</p>
+          </select>
+        </div>
+        <div class="promo-sim-rate">
+          <p class="promo-monthly-rate" id="promo-monthly-rate">Tarif bulanan normal: <?= e(rupiah($promoDefaultPackage['pricing']['harga_normal'])) ?>/bulan</p>
+          <p class="promo-sim-hint">Simulasi memakai tarif bulanan normal dari database dan tidak menumpuk promo bulanan lainnya.</p>
+        </div>
+      </div>
       <div class="promo-grid promo-plan-grid">
         <?php foreach ($promoPlans as $code => $plan): ?>
           <?php
@@ -593,7 +675,7 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
                 'promo' => $code,
             ]);
           ?>
-          <article class="promo-card promo-plan<?= $popular ? ' is-best-value' : '' ?>"
+          <article class="promo-card promo-plan reveal tilt<?= $popular ? ' is-best-value' : '' ?>"
             data-promo-card="<?= e($code) ?>"
             data-pay-months="<?= (int) $plan['bayar_bulan'] ?>"
             data-free-months="<?= (int) $plan['bonus_bulan'] ?>"
@@ -602,6 +684,9 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
             <div class="promo-head">
               <div class="promo-icon"><?= ic('gift') ?></div>
               <div><h3><?= e($plan['nama']) ?></h3><small>Bayar <?= (int) $plan['bayar_bulan'] ?> bulan · Gratis <?= (int) $plan['bonus_bulan'] ?> bulan</small></div>
+            </div>
+            <div class="promo-months" aria-hidden="true">
+              <?php for ($m = 0; $m < (int) $plan['total_bulan'] && $m < 24; $m++): ?><i class="<?= $m >= (int) $plan['bayar_bulan'] ? 'free' : '' ?>" style="--m:<?= $m ?>"></i><?php endfor; ?>
             </div>
             <p class="promo-total-months"><strong><?= (int) $plan['total_bulan'] ?> bulan</strong> masa berlangganan</p>
             <div class="promo-prices">
@@ -614,15 +699,135 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
           </article>
         <?php endforeach; ?>
       </div>
-      <p class="promo-selection-status" id="promo-selection-status" aria-live="polite">Belum ada promo dipilih. Pilih salah satu promo untuk melanjutkan.</p>
-      <a class="btn btn-primary promo-continue" id="promo-continue" href="<?= e(appUrl('biodata.php')) ?>">Lanjutkan dengan Promo Terpilih <?= ic('arrow') ?></a>
+      <div class="promo-sim-foot">
+        <p class="promo-selection-status" id="promo-selection-status" aria-live="polite">Belum ada promo dipilih. Pilih salah satu promo untuk melanjutkan.</p>
+        <a class="btn btn-primary promo-continue" id="promo-continue" href="<?= e(appUrl('biodata.php')) ?>">Lanjutkan dengan Promo Terpilih <?= ic('arrow') ?></a>
+      </div>
     </div>
-    <?php else: ?>
+    <?php elseif (!$paket): ?>
       <div class="promo-empty reveal">
         <strong>Paket belum tersedia di wilayah <?= e($namaWilayah) ?>.</strong>
         <span>Pilih wilayah lain untuk melihat pilihan paket dan simulasi promo.</span>
       </div>
     <?php endif; ?>
+  </div>
+</section>
+
+<!-- PAKET -->
+<section id="paket" class="section packages-section">
+  <div class="container">
+    <div class="section-heading reveal">
+      <span class="section-label">Paket Internet</span>
+      <h2>Pilih Paket yang <span class="grad">Sesuai Kebutuhan</span> Anda</h2>
+      <p>Semua paket sudah termasuk Internet Unlimited, WiFi Router, dan Instalasi Gratis. Diurutkan dari kecepatan terendah hingga tertinggi.</p>
+    </div>
+
+    <?= $regionPicker('Pilih wilayah paket') ?>
+
+    <!-- SOROTAN YESFUN: paket unggulan, data per wilayah dari database -->
+    <?php foreach ($yesfunList as $y): ?>
+    <?php $yRegion = $y['wilayah']; $yPct = min(100, max(8, $y['bar'])); ?>
+    <div class="yesfun-spotlight reveal js-region-item" data-avail="<?= e($yRegion) ?>"<?= $y['avail'][$wilayahDipilih] ? '' : ' hidden' ?>>
+      <span class="ys-shine" aria-hidden="true"></span>
+      <div class="ys-body">
+        <span class="ys-badge"><?= ic('sparkle') ?>Paket Unggulan YESNET</span>
+        <h3><?= e($y['nama']) ?></h3>
+        <p class="ys-desc"><?= e($y['desc']) ?></p>
+        <ul class="ys-meta">
+          <li><?= ic('pin') ?><?= e($wilayahList[$yRegion] ?? '') ?> <small><?= e($wilayahKode[$yRegion] ?? '') ?></small></li>
+          <li><?= ic('wifi') ?>Internet Unlimited</li>
+          <li><?= ic('check') ?>Router &amp; Instalasi Gratis</li>
+        </ul>
+        <div class="ys-price">
+          <?php if (!empty($y['pricing']['promo_aktif'])): ?>
+            <del><?= e(rupiah($y['pricing']['harga_normal'])) ?></del><span class="discount-chip"><?= e($promoLabel($y)) ?></span>
+            <strong><?= e(rupiah($y['pricing']['harga_akhir'])) ?></strong><small>/bulan</small>
+          <?php elseif (($y['harga'][$yRegion] ?? null) !== null): ?>
+            <span class="cur">Rp</span><strong><?= e($y['harga'][$yRegion]) ?></strong><small>/bulan</small>
+          <?php else: ?>
+            <strong>Hubungi kami</strong>
+          <?php endif; ?>
+        </div>
+        <div class="ys-actions">
+          <a href="<?= e($pilihUrl($y, $yRegion)) ?>" class="btn btn-light">Pilih <?= e($y['nama']) ?> <?= ic('arrow') ?></a>
+          <a href="#promo" class="btn btn-ghost"><?= ic('gift') ?>Cek promo</a>
+        </div>
+      </div>
+      <div class="ys-gauge" style="--p:<?= (int) $yPct ?>" aria-label="Kecepatan <?= e($formatSpeed((int) $y['mbps'])) ?>">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <defs><linearGradient id="ysg-<?= (int) $y['id'] ?>" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7dd3fc"/><stop offset="1" stop-color="#ff6b7d"/></linearGradient></defs>
+          <circle class="g-track" cx="60" cy="60" r="50" pathLength="100"/>
+          <circle class="g-fill" cx="60" cy="60" r="50" pathLength="100" stroke="url(#ysg-<?= (int) $y['id'] ?>)"/>
+        </svg>
+        <div class="g-num"><b data-count="<?= (int) $y['mbps'] ?>"><?= (int) $y['mbps'] ?></b><small>Mbps</small></div>
+        <span class="g-cap">Kecepatan hingga</span>
+      </div>
+    </div>
+    <?php endforeach; ?>
+
+    <?php if ($paket): ?>
+    <div class="picker reveal">
+      <div class="picker-title"><?= ic('sparkle') ?>Bingung memilih? Pilih kebutuhan Anda:</div>
+      <div class="chips" role="group" aria-label="Kebutuhan internet">
+        <?php foreach ($kebutuhan as $k): ?>
+        <button type="button" class="chip" data-pick="<?= (int) ($pickIds[$wilayahDipilih][$k[0]] ?? 0) ?>"
+          <?php foreach ($wilayahList as $kode => $nama): ?>data-pick-<?= e($kode) ?>="<?= (int) ($pickIds[$kode][$k[0]] ?? 0) ?>" <?php endforeach; ?>
+          aria-pressed="false"><?= ic($k[2]) ?><?= e($k[1]) ?></button>
+        <?php endforeach; ?>
+      </div>
+      <p class="picker-result" id="pick-result" aria-live="polite"></p>
+    </div>
+    <?php endif; ?>
+
+    <div class="packages-grid">
+      <?php foreach ($paket as $p): ?>
+      <?php $pReg = $p['wilayah']; $gbps = $formatGbps((int) $p['mbps']); ?>
+      <article class="package-card reveal tilt <?= e($p['kelas']) ?><?= $p['unggulan'] ? ' featured' : '' ?>"
+        data-id="<?= e($p['id']) ?>" data-name="<?= e($p['nama']) ?>" data-speed="<?= (int)$p['mbps'] ?>"
+        data-price="<?= e($p['harga'][$wilayahDipilih] ?? '') ?>" data-region="<?= e($pReg) ?>"
+        data-price-normal="<?= e((string) $p['pricing']['harga_normal']) ?>"
+        data-price-promo="<?= e((string) $p['pricing']['harga_akhir']) ?>"
+        data-promo-active="<?= !empty($p['pricing']['promo_aktif']) ? '1' : '0' ?>"
+        data-promo-label="<?= e($promoLabel($p)) ?>"
+        data-avail="<?= e(implode(' ', array_keys(array_filter($p['avail'])))) ?>"
+        <?php foreach ($wilayahList as $kode => $nama): ?>data-price-<?= e($kode) ?>="<?= e($p['harga'][$kode] ?? '') ?>" data-raw-<?= e($kode) ?>="<?= e($p['raw'][$kode] ?? '') ?>" data-speed-<?= e($kode) ?>="<?= (int)($p['speed'][$kode] ?? $p['mbps']) ?>" <?php endforeach; ?>
+        <?= $p['avail'][$wilayahDipilih] ? '' : 'hidden' ?>>
+        <?php if ($p['unggulan']): ?><div class="popular-label featured-label"><?= ic('sparkle') ?>Paket Unggulan</div><?php endif; ?>
+        <div class="package-top">
+          <div class="package-icon"><?= ic($p['icon']) ?></div>
+          <div><h3><?= e($p['nama']) ?></h3><small><?= e($p['desc']) ?></small></div>
+        </div>
+        <span class="package-region"><?= ic('pin') ?><?= e($wilayahList[$pReg] ?? '') ?><b><?= e($wilayahKode[$pReg] ?? '') ?></b></span>
+        <div class="package-speed"><?= ic('wifi') ?><span><?= e($formatSpeed((int) $p['mbps'])) ?></span><?php if ($gbps): ?><em class="speed-gbps"><?= e($gbps) ?></em><?php endif; ?></div>
+        <div class="speed-bar" aria-hidden="true"><i style="--w:<?= (int) $p['bar'] ?>%"></i></div>
+        <div class="package-price">
+          <?php if (!empty($p['pricing']['promo_aktif'])): ?>
+          <del class="price-normal"><?= e(rupiah($p['pricing']['harga_normal'])) ?></del>
+          <span class="discount-chip"><?= e($promoLabel($p)) ?></span>
+          <strong class="price-current"><?= e(rupiah($p['pricing']['harga_akhir'])) ?></strong><small>/bulan</small>
+          <?php else: ?>
+            <?php $hg = $p['harga'][$pReg] ?? null; if ($hg !== null): ?><span class="cur">Rp</span><?= e($hg) ?><small>/bulan</small><?php else: ?><span class="cur">Hubungi kami</span><?php endif; ?>
+          <?php endif; ?>
+        </div>
+        <a class="package-promo" href="#promo"><?= ic('gift') ?><?= !empty($p['pricing']['promo_aktif']) ? 'Lihat detail promo' : 'Lihat promo paket' ?></a>
+        <ul>
+          <li><?= ic('check') ?>Internet Unlimited</li>
+          <li><?= ic('check') ?>WiFi Router</li>
+          <li><?= ic('check') ?>Instalasi Gratis</li>
+        </ul>
+        <a href="<?= e($pilihUrl($p, $pReg !== '' ? $pReg : $wilayahDipilih)) ?>" class="package-button" aria-label="Pilih paket <?= e($p['nama']) ?> wilayah <?= e($wilayahList[$pReg] ?? $namaWilayah) ?>">Pilih Paket <?= ic('arrow') ?></a>
+      </article>
+      <?php endforeach; ?>
+    </div>
+
+    <div class="packages-empty" id="packages-empty"<?= $jumlahTampil ? ' hidden' : '' ?>>
+      <?= ic('pin') ?>
+      <h3>Paket untuk wilayah ini belum tersedia</h3>
+      <p>Hubungi tim kami untuk info paket dan jadwal pemasangan di wilayah Anda.</p>
+      <a href="<?= e($waUrl) ?>" class="btn btn-wa btn-sm" target="_blank" rel="noopener"><?= ic('chat') ?>Tanya lewat WhatsApp</a>
+    </div>
+
+    <p class="packages-note reveal">Butuh bantuan memilih? <a href="<?= e($waUrl) ?>" target="_blank" rel="noopener">Chat kami lewat WhatsApp</a></p>
   </div>
 </section>
 
@@ -749,15 +954,17 @@ if (!function_exists('ic')) { function ic($n, $c = '') { return '<svg class="ic'
         <a href="<?= e($waUrl) ?>" class="btn btn-wa btn-sm" target="_blank" rel="noopener"><?= ic('chat') ?>Chat WhatsApp</a>
       </div>
       <div class="footer-column"><h4>Tautan Cepat</h4>
-        <a href="#home">Home</a><a href="#keunggulan">Keunggulan</a><a href="#paket">Paket</a><a href="#promo">Promo</a><a href="#alur">Cara Daftar</a><a href="#faq">FAQ</a></div>
+        <a href="#home">Home</a><a href="#keunggulan">Keunggulan</a><a href="#promo">Promo</a><a href="#paket">Paket</a><a href="#alur">Cara Daftar</a><a href="#faq">FAQ</a></div>
       <div class="footer-column"><h4>Hubungi Kami</h4>
         <a href="tel:<?= e($telp) ?>"><?= ic('phone') ?><?= e($telp) ?></a>
         <a href="mailto:<?= e($email) ?>"><?= ic('mail') ?><?= e($email) ?></a>
         <a href="<?= e(appUrl('biodata.php')) ?>?next=coverage" id="footer-alamat" data-alamat-jakarta="<?= e($alamatJakarta) ?>" data-alamat-surabaya="<?= e($alamatSurabaya) ?>"><?= ic('pin') ?><span class="addr-text"><?= e($alamat) ?></span></a></div>
       <div class="footer-column"><h4>Ikuti Kami</h4>
-        <div class="social-links"><a href="#" aria-label="Facebook">f</a>
-<a href="https://www.instagram.com/yesnet.id/" target="_blank" rel="noopener noreferrer" aria-label="Instagram YesNet">ig</a>
-<a href="#" aria-label="YouTube">yt</a><a href="<?= e($waUrl) ?>" aria-label="WhatsApp" target="_blank" rel="noopener">wa</a></div></div>
+        <div class="social-links">
+          <?php foreach ($sosmed as $key => $sm): $ext = $sm['url'] !== '' && $sm['url'] !== '#'; ?>
+          <a href="<?= e($sm['url'] !== '' ? $sm['url'] : '#') ?>" class="social-link s-<?= e($key) ?>" aria-label="<?= e($sm['label']) ?> YesNet" title="<?= e($sm['label']) ?>"<?= $ext ? ' target="_blank" rel="noopener noreferrer"' : '' ?>><i class="fa-brands <?= e($sm['icon']) ?>" aria-hidden="true"></i><span class="sr-only"><?= e($sm['label']) ?></span></a>
+          <?php endforeach; ?>
+        </div></div></div>
     </div>
     <div class="footer-bottom"><span>© <?= date('Y') ?> YesNet. All rights reserved.</span><span>Internet Cepat &amp; Stabil</span></div>
   </div>

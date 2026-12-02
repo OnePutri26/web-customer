@@ -1,5 +1,5 @@
 /*!
- * YesNet - Landing page v4
+ * YesNet - Landing page v5
  * Tanpa library. Semua gaya ada di landing.css, file ini hanya mengatur perilaku:
  * intro, reveal, menu mobile, filter wilayah (Jakarta/Surabaya), pemilih paket,
  * simulasi promo, cek coverage, serta efek hero (partikel, aurora, parallax 3D).
@@ -15,7 +15,11 @@
   var fine = !!(w.matchMedia && w.matchMedia('(hover: hover) and (pointer: fine)').matches);
   var HAS_IO = 'IntersectionObserver' in w;
   var LOADER_MIN = 1000;
-  var REGION_NAMES = { jakarta: 'Jakarta', surabaya: 'Surabaya' };
+  var REGION_NAMES = { jakarta: 'Jakarta', surabaya: 'Jawa Timur' };
+  try {
+    var rn = JSON.parse(d.body ? d.body.getAttribute('data-region-names') || '{}' : '{}');
+    for (var rk in rn) if (Object.prototype.hasOwnProperty.call(rn, rk)) REGION_NAMES[rk] = rn[rk];
+  } catch (e) {}
 
   /* penghubung antar modul (diisi saat init) */
   var hooks = { pick: null, promoRegion: null };
@@ -457,35 +461,25 @@
     start();
   }
 
-  /* ===================================================== URUTAN PAKET: YESFUN PERTAMA */
+  /* ===================================================== URUTAN PAKET
+   * Paket kini diurutkan dari kecepatan terendah ke tertinggi oleh server (PHP).
+   * YESFUN tidak lagi dipindah ke depan; ia ditonjolkan lewat kartu "Paket Unggulan"
+   * dan sorotan khusus di atas daftar paket. Fungsi lama dipertahankan tetapi tidak dipanggil. */
   function isYesfun(el) {
     var k = ((el.getAttribute('data-name') || '') + ' ' + (el.getAttribute('data-id') || '') + ' ' + (el.value || '')).toLowerCase();
     return k.indexOf('yesfun') > -1;
   }
   function packageOrder() {
-    // Kartu paket: pindahkan YESFUN ke posisi pertama, sisanya tetap urutan semula
-    var cs = $$('.packages-grid .package-card');
-    var y = cs.filter(isYesfun)[0];
-    if (y && cs[0] !== y) cs[0].parentNode.insertBefore(y, cs[0]);
-
-    // Dropdown paket pada simulasi promo: urutan sama, pilihan aktif dipertahankan
-    var sel = $('#promo-package');
-    if (sel && sel.options.length) {
-      var opts = Array.prototype.slice.call(sel.options);
-      var yo = opts.filter(isYesfun)[0];
-      if (yo && opts[0] !== yo && yo.parentNode === opts[0].parentNode) {
-        var cur = sel.value;
-        yo.parentNode.insertBefore(yo, opts[0]);
-        sel.value = cur;
-      }
-    }
+    // Urutan kecepatan dari server dipertahankan; cukup pastikan semua kartu YESFUN tertandai.
+    $$('.packages-grid .package-card').filter(isYesfun).forEach(function (c) { c.classList.add('featured'); });
   }
 
   /* ===================================================== FILTER WILAYAH (JAKARTA / SURABAYA) */
   function regionFilter() {
     var btns = $$('.region-btn[data-region]'), grid = $('.packages-grid');
     if (!btns.length || !grid) return;
-    var cards = $$('.package-card', grid), cap = $('#region-caption'), empty = $('#packages-empty');
+    var cards = $$('.package-card', grid), caps = $$('[data-region-caption]'), empty = $('#packages-empty');
+    var regionItems = $$('.js-region-item[data-avail]'), regionNames = $$('[data-region-name]');
     var footerAddr = $('#footer-alamat'), addrText = footerAddr && $('.addr-text', footerAddr);
     region = d.body.getAttribute('data-region') || 'jakarta';
 
@@ -523,13 +517,14 @@
     }
 
     function setCaption(r, n) {
-      if (!cap) return;
-      clear(cap);
-      cap.appendChild(txt('Menampilkan '));
-      cap.appendChild(mk('strong', '', n + ' paket'));
-      cap.appendChild(txt(' untuk wilayah '));
-      cap.appendChild(mk('strong', '', REGION_NAMES[r] || r));
-      cap.appendChild(txt('.'));
+      caps.forEach(function (cap) {
+        clear(cap);
+        cap.appendChild(txt('Menampilkan '));
+        cap.appendChild(mk('strong', '', n + ' paket'));
+        cap.appendChild(txt(' untuk wilayah '));
+        cap.appendChild(mk('strong', '', REGION_NAMES[r] || r));
+        cap.appendChild(txt('.'));
+      });
     }
 
     function apply(r, animate) {
@@ -547,7 +542,6 @@
         card.hidden = !ok;
         if (!ok) return;
         shown++;
-        card.setAttribute('data-region', r);
         var price = card.getAttribute('data-price-' + r) || '';
         card.setAttribute('data-price', price);
         renderPrice(card, price, animate);
@@ -569,6 +563,22 @@
       if (empty) empty.hidden = shown > 0;
       setCaption(r, shown);
 
+      // Sorotan YESFUN, item pita promo, dll. yang hanya berlaku di wilayah tertentu
+      regionItems.forEach(function (el) {
+        var ok = (el.getAttribute('data-avail') || '').split(' ').indexOf(r) > -1;
+        el.hidden = !ok;
+        if (ok && el.classList.contains('reveal')) {
+          showEl(el);
+          if (animate && !reduce) {
+            el.classList.remove('region-in');
+            void el.offsetWidth;
+            el.classList.add('region-in');
+          }
+        }
+      });
+      regionNames.forEach(function (el) { el.textContent = REGION_NAMES[r] || r; });
+      $$('.chip[data-pick-' + r + ']').forEach(function (c) { c.setAttribute('data-pick', c.getAttribute('data-pick-' + r)); });
+
       if (addrText && footerAddr) {
         var nextAddr = footerAddr.getAttribute('data-alamat-' + r);
         if (nextAddr && addrText.textContent !== nextAddr) {
@@ -577,7 +587,7 @@
         }
       }
 
-      try { history.replaceState(null, '', '?wilayah=' + r + '#paket'); } catch (e) {}
+      try { history.replaceState(null, '', '?wilayah=' + r + (location.hash || '#paket')); } catch (e) {}
       if (hooks.pick) hooks.pick();
       if (hooks.promoRegion) hooks.promoRegion(r);
     }
@@ -642,9 +652,9 @@
         var savingEl = $('[data-promo-saving]', card);
         var percentEl = $('[data-promo-percent]', card);
         var choose = $('[data-promo-select]', card);
-        if (normalEl) normalEl.textContent = rupiah(normal);
-        if (payEl) payEl.textContent = rupiah(payable);
-        if (savingEl) savingEl.textContent = rupiah(savings);
+        if (normalEl) tweenNum(normalEl, normal, rupiah);
+        if (payEl) tweenNum(payEl, payable, rupiah);
+        if (savingEl) tweenNum(savingEl, savings, rupiah);
         if (percentEl) percentEl.textContent = fmtNum(percent, 2) + '%';
         card.classList.toggle('is-selected', card.getAttribute('data-promo-card') === selectedCode);
         if (choose) {
@@ -715,7 +725,7 @@
     if (!chips.length || !out) return;
 
     function show(ch, scroll) {
-      var id = ch.getAttribute('data-pick');
+      var id = ch.getAttribute('data-pick-' + region) || ch.getAttribute('data-pick');
       var card = $('.package-card[data-id="' + id + '"]');
       if (!card) return;
       chips.forEach(function (c) {
@@ -735,7 +745,9 @@
       out.appendChild(txt('Kami sarankan paket '));
       var b = mk('strong');
       var pr = card.getAttribute('data-price-' + region);
-      b.textContent = card.getAttribute('data-name') + ' (' + formatSpeed(card.getAttribute('data-speed')) + (pr ? ', Rp ' + pr + '/bulan' : '') + ')';
+      var promoOn = card.getAttribute('data-promo-active') === '1';
+      var priceText = promoOn ? rupiah(parseFloat(card.getAttribute('data-price-promo'))) : (pr ? 'Rp ' + pr : '');
+      b.textContent = card.getAttribute('data-name') + ' (' + formatSpeed(card.getAttribute('data-speed')) + (priceText ? ', ' + priceText + '/bulan' : '') + ')';
       out.appendChild(b);
       var btn = $('.package-button', card);
       if (btn) {
@@ -802,6 +814,18 @@
     });
   }
 
+  /* ===================================================== EFEK KARTU (spotlight kursor untuk perangkat non-sentuh) */
+  function magneticCards() {
+    if (!fine || reduce) return;
+    $$('.yesfun-spotlight, .promo-banner, .social-link').forEach(function (el) {
+      on(el, 'mousemove', function (e) {
+        var r = el.getBoundingClientRect();
+        el.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+        el.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+      });
+    });
+  }
+
   /* ===================================================== INIT */
   function init() {
     var hero = $('.hero');
@@ -809,11 +833,12 @@
     safe(navbar);
     safe(mobileBar);
     safe(buttons);
-    safe(packageOrder);   // YESFUN pertama: harus sebelum regionFilter/picker/promoSimulator/startReveal
+    safe(packageOrder);   // aktif: tandai YESFUN (tidak mengubah urutan)
     safe(regionFilter);
     safe(picker);
     safe(promoSimulator);
     safe(coverageForms);
+    safe(magneticCards);
     safe(prepareSplit);
     safe(heroSpeed);      // hero 50 Mbps -> 1 Gbps: harus sebelum prepareCounters
     safe(prepareCounters);
