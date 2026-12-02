@@ -6,6 +6,7 @@ mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 require_once __DIR__ . "/config/database.php";
 require_once __DIR__ . "/config/auth.php";
+require_once __DIR__ . "/config/otp.php";
 
 date_default_timezone_set("Asia/Jakarta");
 
@@ -180,9 +181,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (!in_array($userStatus, $activeStatuses, true)) {
 
-                    $error = "Akun Anda sedang tidak aktif.";
-
                     $stmt->close();
+
+                    /* Akun baru yang belum verifikasi OTP -> lanjutkan verifikasi */
+                    $pendingOtp = false;
+                    try {
+                        $pendingOtp = otp_registration_pending($conn, (int)$user['id']);
+                    } catch (Throwable $ex) {
+                        error_log('[LOGIN] Cek verifikasi OTP: ' . $ex->getMessage());
+                    }
+
+                    if ($pendingOtp) {
+                        session_regenerate_id(true);
+                        unset($_SESSION['login_attempts'], $_SESSION['login_lock_until']);
+                        $_SESSION['otp_register'] = [
+                            'user_id' => (int)$user['id'],
+                            'paket_id' => (int)($_SESSION['flow']['paket_id'] ?? 0),
+                            'started' => time(),
+                        ];
+                        yn_flash('otp', 'Akun Anda belum diverifikasi. Pilih metode untuk menerima kode OTP.');
+                        header('Location: verifikasi_otp.php');
+                        exit;
+                    }
+
+                    $error = "Akun Anda sedang tidak aktif.";
 
                 } else {
 
@@ -205,6 +227,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
 
                     $_SESSION['user_status'] = $user['status'];
+
+                    /* sidik jari password: sesi otomatis batal jika password diganti */
+                    $_SESSION['pw_fp'] = yn_password_fingerprint((string)$user['password']);
 
                     $stmt->close();
 
@@ -1908,6 +1933,15 @@ document.addEventListener('DOMContentLoaded', function () {
                         pass.value = '';
                         pass.closest('.input-wrapper').classList.add('is-invalid');
                         pass.focus();
+                        return;
+                    }
+
+                    /* Akun belum verifikasi OTP -> langsung ke halaman verifikasi */
+                    if (o.res.redirected && /verifikasi_otp\.php/.test(o.res.url)) {
+                        resetButton();
+                        loginButton.classList.add('is-loading');
+                        loginButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span> Mengarahkan ke verifikasi OTP...';
+                        window.location.href = o.res.url;
                         return;
                     }
 
