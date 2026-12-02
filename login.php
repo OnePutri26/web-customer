@@ -1,4 +1,3 @@
-
 <?php
 
 session_start();
@@ -15,7 +14,16 @@ date_default_timezone_set("Asia/Jakarta");
 ========================================================= */
 
 $error = "";
+$success = "";
 $usernameInput = "";
+
+/* Mode "pelanggan lama": hanya menampilkan petunjuk; autentikasinya tetap sama. */
+/* Mode akun terdaftar (existing account): hanya menampilkan info; autentikasi tetap sama. */
+$modeExisting = (($_GET['mode'] ?? '') === 'existing');
+
+/* Batas percobaan login per sesi (perlindungan dasar dari tebak password) */
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_LOCK_SECONDS = 60;
 
 /* =========================================================
    HELPER
@@ -32,13 +40,24 @@ if (!function_exists('e')) {
     }
 }
 
+/* Token CSRF untuk form login */
+if (empty($_SESSION['csrf_login'])) {
+    $_SESSION['csrf_login'] = bin2hex(random_bytes(32));
+}
+$csrfToken = $_SESSION['csrf_login'];
+
 /* =========================================================
-   ERROR SESSION
+   PESAN DARI SESSION (error / sukses, mis. setelah reset password)
 ========================================================= */
 
 if (isset($_SESSION['login_error'])) {
-    $error = $_SESSION['login_error'];
+    $error = (string)$_SESSION['login_error'];
     unset($_SESSION['login_error']);
+}
+
+if (isset($_SESSION['login_success'])) {
+    $success = (string)$_SESSION['login_success'];
+    unset($_SESSION['login_success']);
 }
 
 /* =========================================================
@@ -65,9 +84,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $password = (string)($_POST['password'] ?? '');
 
+    $attempts  = (int)($_SESSION['login_attempts'] ?? 0);
+    $lockUntil = (int)($_SESSION['login_lock_until'] ?? 0);
+
     /* VALIDASI */
 
-    if ($usernameInput === '') {
+    if (!hash_equals($csrfToken, (string)($_POST['csrf_token'] ?? ''))) {
+
+        $error = "Sesi halaman sudah kedaluwarsa. Silakan coba lagi.";
+
+    } elseif ($lockUntil > time()) {
+
+        $error = "Terlalu banyak percobaan login. Coba lagi dalam "
+            . ($lockUntil - time()) . " detik.";
+
+    } elseif ($usernameInput === '') {
 
         $error = "Username atau nama wajib diisi.";
 
@@ -159,6 +190,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     session_regenerate_id(true);
 
+                    unset(
+                        $_SESSION['login_attempts'],
+                        $_SESSION['login_lock_until'],
+                        $_SESSION['csrf_login']
+                    );
+
                     $_SESSION['user_id'] = (int)$user['id'];
                     $_SESSION['nama'] = $user['nama'];
                     $_SESSION['username'] = $user['username'];
@@ -177,6 +214,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         (int)$user['id']
                     );
                 }
+            }
+        }
+
+        /* Hitung percobaan gagal (hanya untuk username/password salah) */
+        if ($error === "Username/nama atau password salah.") {
+            $attempts++;
+            $_SESSION['login_attempts'] = $attempts;
+            if ($attempts >= LOGIN_MAX_ATTEMPTS) {
+                $_SESSION['login_lock_until'] = time() + LOGIN_LOCK_SECONDS;
+                $_SESSION['login_attempts'] = 0;
+                $error = "Terlalu banyak percobaan login. Coba lagi dalam "
+                    . LOGIN_LOCK_SECONDS . " detik.";
             }
         }
     }
@@ -1096,6 +1145,235 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+
+        /* =====================================================
+           ANIMASI TAMBAHAN (tampilan tidak diubah)
+        ===================================================== */
+
+        /* gradient background bergerak pelan */
+        .page-background {
+            background-size: 100% 100%, 100% 100%, 220% 220%;
+            animation: bgShift 20s ease-in-out infinite;
+        }
+
+        @keyframes bgShift {
+            0%, 100% { background-position: 0 0, 0 0, 0% 50%; }
+            50%      { background-position: 0 0, 0 0, 100% 50%; }
+        }
+
+        /* parallax ringan: lingkaran ikut kursor (diisi oleh JS) */
+        .parallax-layer {
+            position: absolute;
+            inset: 0;
+            transform: translate3d(calc(var(--px, 0) * var(--depth, 18px)), calc(var(--py, 0) * var(--depth, 18px)), 0);
+            transition: transform .6s cubic-bezier(.2,.8,.2,1);
+            will-change: transform;
+        }
+
+        .parallax-layer.l2 { --depth: -26px; }
+        .parallax-layer.l3 { --depth: 34px; }
+
+        /* isi panel muncul bertahap (fade-in + slide-up) */
+        .info-content > .wifi-icon,
+        .info-content > h1,
+        .info-content > p,
+        .login-header,
+        .login-card form > div,
+        .login-card form > .login-btn,
+        .register-text,
+        .security-text {
+            animation: slideUp .7s cubic-bezier(.2,.8,.2,1) both;
+        }
+
+        .info-content > h1        { animation-delay: .15s; }
+        .info-content > p         { animation-delay: .25s; }
+        .login-header             { animation-delay: .2s; }
+        .login-card form > div:nth-of-type(1) { animation-delay: .3s; }
+        .login-card form > div:nth-of-type(2) { animation-delay: .38s; }
+        .login-card form > .login-btn         { animation-delay: .46s; }
+        .register-text            { animation-delay: .54s; }
+        .security-text            { animation-delay: .62s; }
+
+        /* .wifi-icon tetap melayang setelah muncul */
+        .info-content > .wifi-icon {
+            animation: slideUp .7s cubic-bezier(.2,.8,.2,1) both, logoFloat 4s 1s ease-in-out infinite;
+        }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(18px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        .login-header h2 .wave {
+            display: inline-block;
+            transform-origin: 70% 70%;
+            animation: wave 2.2s 1.2s ease-in-out 2;
+        }
+
+        @keyframes wave {
+            0%, 100% { transform: rotate(0); }
+            20% { transform: rotate(16deg); }
+            40% { transform: rotate(-8deg); }
+            60% { transform: rotate(12deg); }
+        }
+
+        /* fokus input: kolom sedikit naik, ikon membesar, garis bawah bergerak */
+        .input-wrapper {
+            transition: transform .3s cubic-bezier(.2,.8,.2,1);
+        }
+
+        .input-wrapper::after {
+            content: "";
+            position: absolute;
+            left: 14px;
+            right: 14px;
+            bottom: 0;
+            height: 2px;
+            border-radius: 2px;
+            background: linear-gradient(90deg, #123f78, #1761aa);
+            transform: scaleX(0);
+            transition: transform .4s cubic-bezier(.2,.8,.2,1);
+            pointer-events: none;
+        }
+
+        .input-wrapper:focus-within {
+            transform: translateY(-2px);
+        }
+
+        .input-wrapper:focus-within::after {
+            transform: scaleX(1);
+        }
+
+        .input-wrapper:focus-within .input-icon {
+            transform: translateY(-50%) scale(1.15);
+        }
+
+        .input-icon {
+            transition: color .3s ease, transform .3s cubic-bezier(.34,1.45,.64,1);
+        }
+
+        .input-wrapper.is-invalid .form-control {
+            border-color: #e5484d;
+            box-shadow: 0 0 0 4px rgba(229,72,77,.10);
+        }
+
+        .password-toggle i {
+            display: inline-block;
+            transition: transform .3s cubic-bezier(.34,1.45,.64,1);
+        }
+
+        .password-toggle.is-on i {
+            transform: rotate(-12deg) scale(1.1);
+        }
+
+        /* tombol login: hover scale + ripple + loading + sukses */
+        .login-btn:hover {
+            transform: translateY(-3px) scale(1.015);
+        }
+
+        .login-btn:active {
+            transform: scale(.98);
+        }
+
+        .login-btn .ripple {
+            position: absolute;
+            border-radius: 50%;
+            background: rgba(255,255,255,.35);
+            transform: scale(0);
+            animation: ripple .6s ease-out forwards;
+            pointer-events: none;
+        }
+
+        @keyframes ripple {
+            to { transform: scale(1); opacity: 0; }
+        }
+
+        .login-btn.is-loading {
+            pointer-events: none;
+            opacity: .92;
+        }
+
+        .login-btn.is-success {
+            pointer-events: none;
+            background: linear-gradient(110deg, #15803d, #22c55e);
+            box-shadow: 0 10px 24px rgba(22,163,74,.3);
+        }
+
+        .login-btn.is-success .bi-check-circle-fill {
+            animation: popIn .45s cubic-bezier(.34,1.45,.64,1) both;
+        }
+
+        @keyframes popIn {
+            from { transform: scale(0); }
+            to   { transform: scale(1); }
+        }
+
+        /* feedback gagal: kartu bergetar halus */
+        .login-card.shake {
+            animation: shake .45s ease;
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-7px); }
+            40%, 80% { transform: translateX(7px); }
+        }
+
+        /* tautan tambahan */
+        .forgot-row {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 9px;
+        }
+
+        .text-link {
+            position: relative;
+            color: #1555a0;
+            font-size: 12px;
+            font-weight: 700;
+            text-decoration: none;
+            transition: color .2s ease;
+        }
+
+        .text-link::after {
+            content: "";
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: -2px;
+            height: 1.5px;
+            background: currentColor;
+            transform: scaleX(0);
+            transform-origin: right;
+            transition: transform .3s ease;
+        }
+
+        .text-link:hover {
+            color: #0d315d;
+        }
+
+        .text-link:hover::after {
+            transform: scaleX(1);
+            transform-origin: left;
+        }
+
+        .register-text + .register-text {
+            margin-top: 8px;
+        }
+
+        .register-text code {
+            padding: 2px 6px;
+            border-radius: 6px;
+            background: var(--primary-light);
+            color: var(--primary);
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        .alert[hidden] {
+            display: none !important;
+        }
+
         /* =====================================================
            ACCESSIBILITY
         ===================================================== */
@@ -1105,6 +1383,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             *,
             *::before,
             *::after {
+                animation-delay: 0s !important;
                 animation-duration: .01ms !important;
                 animation-iteration-count: 1 !important;
                 transition-duration: .01ms !important;
@@ -1123,9 +1402,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 <div class="page-background">
 
-    <div class="background-circle circle-1"></div>
-    <div class="background-circle circle-2"></div>
-    <div class="background-circle circle-3"></div>
+    <div class="parallax-layer l1"><div class="background-circle circle-1"></div></div>
+    <div class="parallax-layer l2"><div class="background-circle circle-2"></div></div>
+    <div class="parallax-layer l3"><div class="background-circle circle-3"></div></div>
 
 </div>
 
@@ -1225,7 +1504,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="login-header">
 
                 <h2>
-                    Selamat Datang 👋
+                    Selamat Datang <span class="wave" aria-hidden="true">👋</span>
                 </h2>
 
                 <p>
@@ -1234,30 +1513,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             </div>
 
-            <!-- ERROR -->
+            <!-- INFO: mode akun terdaftar (existing account) -->
 
-            <?php if ($error !== ''): ?>
+            <?php if ($modeExisting): ?>
 
-                <div
-                    class="alert alert-danger mb-4"
-                    role="alert"
-                >
-
-                    <i class="bi bi-exclamation-triangle-fill me-2"></i>
-
-                    <?= e($error) ?>
-
+                <div class="alert alert-primary mb-4" role="status">
+                    <i class="bi bi-person-check-fill me-2"></i>
+                    Login dengan akun yang sudah terdaftar (username / nama + password yang sama seperti sebelumnya).
                 </div>
 
             <?php endif; ?>
 
+            <!-- ERROR -->
+
+            <div class="alert alert-danger mb-4" id="formError" role="alert" <?= $error !== '' ? '' : 'hidden' ?>>
+                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                <span data-msg><?= e($error) ?></span>
+            </div>
+
+            <!-- SUKSES -->
+
+            <div class="alert alert-success mb-4" id="formSuccess" role="status" <?= $success !== '' ? '' : 'hidden' ?>>
+                <i class="bi bi-check-circle-fill me-2"></i>
+                <span data-msg><?= $success !== '' ? e($success) : 'Login berhasil. Mengarahkan ke dashboard...' ?></span>
+            </div>
+
             <!-- FORM LOGIN -->
 
             <form
+                id="loginForm"
                 method="POST"
-                action=""
+                action="login.php<?= $modeExisting ? '?mode=existing' : '' ?>"
                 autocomplete="on"
+                novalidate
             >
+
+                <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
 
                 <!-- USERNAME -->
 
@@ -1330,6 +1621,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     </div>
 
+                    <div class="forgot-row">
+                        <a href="lupa_password.php" class="text-link">
+                            Lupa / Ubah Password?
+                        </a>
+                    </div>
+
                 </div>
 
                 <!-- LOGIN BUTTON -->
@@ -1359,6 +1656,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             </div>
 
+            <div class="register-text">
+
+                Sudah punya akun?
+
+                <a href="login.php?mode=existing" id="existingLink">
+                    Login Existing Account
+                </a>
+
+            </div>
+
             <!-- SECURITY -->
 
             <div class="security-text">
@@ -1383,6 +1690,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 document.addEventListener('DOMContentLoaded', function () {
 
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const finePointer  = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
     /* =====================================================
        SHOW / HIDE PASSWORD
     ===================================================== */
@@ -1403,6 +1713,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 ? 'bi bi-eye-slash'
                 : 'bi bi-eye';
 
+            togglePassword.classList.toggle('is-on', isPassword);
+
             togglePassword.setAttribute(
                 'aria-label',
                 isPassword ? 'Sembunyikan password' : 'Tampilkan password'
@@ -1413,31 +1725,209 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     /* =====================================================
-       LOADING EFFECT SAAT LOGIN
+       PARALLAX RINGAN PADA LINGKARAN BACKGROUND
     ===================================================== */
 
-    const loginForm = document.querySelector('.login-card form');
+    const bg = document.querySelector('.page-background');
+
+    if (bg && finePointer && !reduceMotion) {
+
+        let frame = 0;
+
+        document.addEventListener('mousemove', function (e) {
+
+            const x = (e.clientX / window.innerWidth - 0.5) * 2;
+            const y = (e.clientY / window.innerHeight - 0.5) * 2;
+
+            if (frame) return;
+
+            frame = requestAnimationFrame(function () {
+                frame = 0;
+                bg.style.setProperty('--px', x.toFixed(3));
+                bg.style.setProperty('--py', y.toFixed(3));
+            });
+
+        }, { passive: true });
+
+    }
+
+    /* =====================================================
+       RIPPLE PADA TOMBOL LOGIN
+    ===================================================== */
+
+    const loginForm = document.getElementById('loginForm');
     const loginButton = document.querySelector('.login-btn');
+    const loginCard = document.querySelector('.login-card');
+    const errorBox = document.getElementById('formError');
+    const successBox = document.getElementById('formSuccess');
+    const buttonHTML = loginButton ? loginButton.innerHTML : '';
+
+    if (loginButton && !reduceMotion) {
+
+        loginButton.addEventListener('pointerdown', function (e) {
+
+            const rect = loginButton.getBoundingClientRect();
+            const size = Math.max(rect.width, rect.height) * 2;
+            const ripple = document.createElement('span');
+
+            ripple.className = 'ripple';
+            ripple.style.width = ripple.style.height = size + 'px';
+            ripple.style.left = (e.clientX - rect.left - size / 2) + 'px';
+            ripple.style.top = (e.clientY - rect.top - size / 2) + 'px';
+
+            loginButton.appendChild(ripple);
+            ripple.addEventListener('animationend', function () { ripple.remove(); });
+
+        });
+
+    }
+
+    /* =====================================================
+       FEEDBACK BERHASIL / GAGAL
+    ===================================================== */
+
+    function shakeCard() {
+        if (!loginCard || reduceMotion) return;
+        loginCard.classList.remove('shake');
+        void loginCard.offsetWidth;
+        loginCard.classList.add('shake');
+    }
+
+    function showError(message) {
+        if (!errorBox) return;
+        errorBox.querySelector('[data-msg]').textContent = message;
+        errorBox.hidden = false;
+        errorBox.style.animation = 'none';
+        void errorBox.offsetWidth;
+        errorBox.style.animation = '';
+        if (successBox) successBox.hidden = true;
+        shakeCard();
+    }
+
+    function setLoading() {
+        loginButton.classList.add('is-loading');
+        loginButton.innerHTML = `
+            <span
+                class="spinner-border spinner-border-sm me-2"
+                role="status"
+                aria-hidden="true"
+            ></span>
+            Memproses login...
+        `;
+    }
+
+    function resetButton() {
+        loginButton.classList.remove('is-loading', 'is-success');
+        loginButton.disabled = false;
+        loginButton.innerHTML = buttonHTML;
+    }
+
+    function setSuccess() {
+        loginButton.classList.remove('is-loading');
+        loginButton.classList.add('is-success');
+        loginButton.innerHTML = '<i class="bi bi-check-circle-fill me-2"></i> Login berhasil';
+        if (errorBox) errorBox.hidden = true;
+        if (successBox) successBox.hidden = false;
+    }
+
+    if (errorBox && !errorBox.hidden) {
+        shakeCard();
+    }
+
+    document.querySelectorAll('.input-wrapper input').forEach(function (input) {
+        input.addEventListener('input', function () {
+            input.closest('.input-wrapper').classList.remove('is-invalid');
+        });
+    });
+
+    /* =====================================================
+       LOGIN
+       Form tetap dikirim ke login.php yang sama. Dengan JavaScript, pengiriman
+       dilakukan di latar agar animasi berhasil/gagal bisa tampil.
+       Tanpa JavaScript / jika jaringan bermasalah -> form dikirim biasa.
+    ===================================================== */
 
     if (loginForm && loginButton) {
 
-        loginForm.addEventListener('submit', function () {
+        let busy = false;
 
-            if (!loginForm.checkValidity()) {
+        loginForm.addEventListener('submit', function (e) {
+
+            const user = loginForm.username;
+            const pass = loginForm.password;
+
+            if (!user.value.trim() || !pass.value) {
+                e.preventDefault();
+                [user, pass].forEach(function (i) {
+                    if (!i.value.trim()) i.closest('.input-wrapper').classList.add('is-invalid');
+                });
+                showError(!user.value.trim() ? 'Username atau nama wajib diisi.' : 'Password wajib diisi.');
+                (!user.value.trim() ? user : pass).focus();
                 return;
             }
 
-            loginButton.disabled = true;
+            if (!window.fetch || !window.DOMParser) {
+                setLoading();
+                return;
+            }
 
-            loginButton.innerHTML = `
-                <span
-                    class="spinner-border spinner-border-sm me-2"
-                    role="status"
-                    aria-hidden="true"
-                ></span>
-                Memproses login...
-            `;
+            e.preventDefault();
+            if (busy) return;
+            busy = true;
 
+            setLoading();
+
+            const startedAt = Date.now();
+
+            fetch(loginForm.getAttribute('action') || window.location.href, {
+                method: 'POST',
+                body: new FormData(loginForm),
+                credentials: 'same-origin',
+                redirect: 'follow'
+            })
+            .then(function (res) {
+                return res.text().then(function (html) { return { res: res, html: html }; });
+            })
+            .then(function (o) {
+
+                const wait = Math.max(0, 500 - (Date.now() - startedAt));
+
+                setTimeout(function () {
+
+                    const doc = new DOMParser().parseFromString(o.html, 'text/html');
+                    const err = doc.querySelector('#formError:not([hidden]) [data-msg]');
+                    const stillLogin = doc.getElementById('loginForm');
+
+                    if (err && stillLogin) {
+                        /* GAGAL */
+                        busy = false;
+                        resetButton();
+                        const token = doc.querySelector('#loginForm [name="csrf_token"]');
+                        if (token && loginForm.csrf_token) loginForm.csrf_token.value = token.value;
+                        showError(err.textContent.trim());
+                        pass.value = '';
+                        pass.closest('.input-wrapper').classList.add('is-invalid');
+                        pass.focus();
+                        return;
+                    }
+
+                    /* BERHASIL -> ikuti redirect dashboard dari server */
+                    setSuccess();
+                    const target = o.res.redirected ? o.res.url : window.location.pathname;
+                    setTimeout(function () { window.location.href = target; }, reduceMotion ? 0 : 700);
+
+                }, wait);
+
+            })
+            .catch(function () {
+                busy = false;
+                HTMLFormElement.prototype.submit.call(loginForm);
+            });
+
+        });
+
+        window.addEventListener('pageshow', function () {
+            if (loginButton.classList.contains('is-loading')) resetButton();
         });
 
     }
