@@ -77,6 +77,34 @@ function resetFindUser(mysqli $conn, string $identitas): ?array
     return $row ?: null;
 }
 
+/*
+ * Pilih kanal otomatis dari data yang diketik:
+ *   email          -> Email
+ *   nomor telepon  -> WhatsApp (cadangan: SMS)
+ *   username       -> Email (cadangan: WhatsApp, lalu SMS)
+ */
+function resetAutoChannel(string $identitas, array $channels): array
+{
+    if (filter_var($identitas, FILTER_VALIDATE_EMAIL)) {
+        return ['email', !empty($channels['email']) ? '' : 'Pengiriman OTP lewat email belum aktif. Masukkan nomor telepon/WhatsApp Anda.'];
+    }
+    if (yn_normalize_phone($identitas) !== '') {
+        if (!empty($channels['whatsapp'])) {
+            return ['whatsapp', ''];
+        }
+        if (!empty($channels['sms'])) {
+            return ['sms', ''];
+        }
+        return ['whatsapp', 'Pengiriman OTP lewat WhatsApp belum aktif. Masukkan alamat email Anda.'];
+    }
+    foreach (['email', 'whatsapp', 'sms'] as $ch) {
+        if (!empty($channels[$ch])) {
+            return [$ch, ''];
+        }
+    }
+    return ['email', 'Layanan pengiriman OTP belum aktif.'];
+}
+
 /* Kirim OTP reset. Selalu "berhasil" dari sudut pandang halaman (anti enumerasi),
    kecuali terkena batas kirim. */
 function resetIssue(mysqli $conn, ?array $user, string $channel, string $identityKey): array
@@ -118,12 +146,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'request') {
 
         $identitas = trim((string) ($_POST['identitas'] ?? ''));
-        $selectedChannel = (string) ($_POST['channel'] ?? '');
+        [$selectedChannel, $channelError] = resetAutoChannel($identitas, $channels);
 
-        if ($identitas === '' || mb_strlen($identitas) > 120) {
+        if ($identitas === '' || yn_strlen($identitas) > 120) {
             $error = 'Masukkan email, username, atau nomor telepon yang terdaftar.';
-        } elseif (empty($channels[$selectedChannel])) {
-            $error = 'Pilih metode pengiriman kode yang tersedia.';
+        } elseif ($channelError !== '') {
+            $error = $channelError;
         } else {
             try {
                 $user = resetFindUser($conn, $identitas);
@@ -146,7 +174,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'sent_at'      => time(),
                 ];
                 yn_flash('reset', 'Jika data cocok dengan akun aktif, kode OTP telah dikirim melalui '
-                    . otp_channel_label($selectedChannel) . ' ke kontak yang terdaftar pada akun tersebut.');
+                    . otp_channel_label($selectedChannel)
+                    . ($selectedChannel === 'email' ? ' ke alamat email yang terdaftar.' : ' ke nomor yang terdaftar.'));
                 yn_redirect('lupa_password.php');
             }
             $error = $r['error'];
@@ -183,6 +212,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'verify' && ($state['step'] ?? '') === 'verify') {
 
         $code = preg_replace('/\D/', '', (string) ($_POST['otp'] ?? ''));
+        if ($code === '' && isset($_POST['d']) && is_array($_POST['d'])) {
+            /* tanpa JavaScript: gabungkan digit dari 6 kotak */
+            $code = preg_replace('/\D/', '', implode('', array_map('strval', $_POST['d'])));
+        }
 
         if (strlen($code) !== OTP_LENGTH) {
             $error = 'Masukkan 6 digit kode OTP.';
@@ -293,7 +326,7 @@ $stepIndex = ['identify' => 1, 'verify' => 2, 'newpass' => 3][$step];
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-<link href="assets/css/yesnet-auth.css?v=<?= (int) @filemtime(__DIR__ . '/assets/css/yesnet-auth.css') ?>" rel="stylesheet">
+<link href="assets/css/auth.css?v=<?= (int) @filemtime(__DIR__ . '/assets/css/auth.css') ?>" rel="stylesheet">
 
 </head>
 
@@ -330,10 +363,10 @@ $stepIndex = ['identify' => 1, 'verify' => 2, 'newpass' => 3][$step];
             <div class="auth-header">
                 <?php if ($step === 'identify'): ?>
                     <h2>Lupa Password?</h2>
-                    <p>Masukkan email, username, atau nomor telepon akun Anda, lalu pilih ke mana kode OTP dikirim.</p>
+                    <p>Masukkan email atau nomor telepon akun Anda. Kode OTP otomatis dikirim ke email atau WhatsApp sesuai data yang Anda isi.</p>
                 <?php elseif ($step === 'verify'): ?>
                     <h2>Masukkan Kode OTP</h2>
-                    <p>Periksa <?= e(otp_channel_label($channelNow)) ?> yang terdaftar pada akun Anda, lalu ketik 6 digit kodenya.</p>
+                    <p>Periksa <?= $channelNow === 'email' ? 'kotak masuk email (juga folder Spam)' : e(otp_channel_label($channelNow)) ?> Anda, lalu ketik 6 digit kodenya.</p>
                 <?php else: ?>
                     <h2>Buat Password Baru</h2>
                     <p>Gunakan minimal <?= PASSWORD_MIN_LENGTH ?> karakter dengan kombinasi huruf dan angka.</p>
@@ -362,32 +395,18 @@ $stepIndex = ['identify' => 1, 'verify' => 2, 'newpass' => 3][$step];
                         <label for="identitas" class="auth-label">Email / Username / No. Telepon</label>
                         <div class="input-wrapper">
                             <i class="bi bi-person-vcard input-icon"></i>
-                            <input type="text" id="identitas" name="identitas" class="form-control" placeholder="contoh: nama@email.com atau 0812xxxx"
-                                value="<?= e($identitas) ?>" maxlength="120" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+                            <input type="text" id="identitas" name="identitas" class="form-control" placeholder="nama@email.com atau 081234567890"
+                                value="<?= e($identitas) ?>" maxlength="120" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus
+                                data-autochannel="channelAuto">
                         </div>
                     </div>
 
-                    <label class="auth-label">Kirim kode melalui</label>
-                    <div class="channel-list" role="radiogroup" aria-label="Metode pengiriman OTP">
-                        <?php
-                        $opts = [
-                            'email'    => ['bi-envelope-fill', 'Email', '', 'Ke email yang terdaftar'],
-                            'whatsapp' => ['bi-whatsapp', 'WhatsApp', 'wa', 'Ke nomor WhatsApp yang terdaftar'],
-                            'sms'      => ['bi-chat-dots-fill', 'SMS', 'sms', 'Ke nomor telepon yang terdaftar'],
-                        ];
-                        $i = 0; $checkedDone = false;
-                        foreach ($opts as $key => [$icon, $label, $cls, $desc]):
-                            $enabled = !empty($channels[$key]);
-                            $checked = $enabled && ($selectedChannel === $key || ($selectedChannel === '' && !$checkedDone));
-                            if ($checked) { $checkedDone = true; }
-                        ?>
-                        <label class="channel-option <?= $cls ?><?= $enabled ? '' : ' disabled' ?>" style="--i:<?= $i++ ?>">
-                            <input type="radio" name="channel" value="<?= $key ?>" <?= $enabled ? '' : 'disabled' ?> <?= $checked ? 'checked' : '' ?>>
-                            <span class="ci"><i class="bi <?= $icon ?>"></i></span>
-                            <span><b><?= $label ?></b><small><?= $enabled ? $desc : 'Belum tersedia' ?></small></span>
-                            <span class="check"><i class="bi bi-check"></i></span>
-                        </label>
-                        <?php endforeach; ?>
+                    <div class="channel-auto" id="channelAuto" aria-live="polite"
+                        data-email="<?= !empty($channels['email']) ? '1' : '0' ?>"
+                        data-whatsapp="<?= !empty($channels['whatsapp']) ? '1' : '0' ?>"
+                        data-sms="<?= !empty($channels['sms']) ? '1' : '0' ?>">
+                        <span class="ca-item" data-ch="email"><i class="bi bi-envelope-fill"></i><span><b>Email</b> → kode dikirim ke email<?= empty($channels['email']) ? ' <em>(belum aktif)</em>' : '' ?></span></span>
+                        <span class="ca-item wa" data-ch="whatsapp"><i class="bi bi-whatsapp"></i><span><b>No. telepon</b> → kode dikirim ke WhatsApp<?= empty($channels['whatsapp']) && empty($channels['sms']) ? ' <em>(belum aktif)</em>' : '' ?></span></span>
                     </div>
 
                     <button type="submit" class="auth-btn" data-loading-text="Mengirim kode..." <?= $anyChannel ? '' : 'disabled' ?>>
@@ -412,7 +431,7 @@ $stepIndex = ['identify' => 1, 'verify' => 2, 'newpass' => 3][$step];
                     <label class="auth-label" for="otp1">Kode OTP</label>
                     <div class="otp-boxes<?= $error !== '' ? ' error' : '' ?>" data-target="otpValue">
                         <?php for ($k = 1; $k <= OTP_LENGTH; $k++): ?>
-                            <input type="text" id="otp<?= $k ?>" inputmode="numeric" pattern="[0-9]*" maxlength="<?= $k === 1 ? OTP_LENGTH : 1 ?>"
+                            <input type="text" id="otp<?= $k ?>" name="d[]" inputmode="numeric" pattern="[0-9]*" maxlength="<?= $k === 1 ? OTP_LENGTH : 1 ?>"
                                 aria-label="Digit <?= $k ?>" style="--i:<?= $k ?>" <?= $k === 1 ? 'autocomplete="one-time-code" autofocus' : 'autocomplete="off"' ?>>
                         <?php endfor; ?>
                     </div>
@@ -497,7 +516,7 @@ $stepIndex = ['identify' => 1, 'verify' => 2, 'newpass' => 3][$step];
 
 </main>
 
-<script src="assets/js/yesnet-auth.js?v=<?= (int) @filemtime(__DIR__ . '/assets/js/yesnet-auth.js') ?>" defer></script>
+<script src="assets/js/auth.js?v=<?= (int) @filemtime(__DIR__ . '/assets/js/auth.js') ?>" defer></script>
 
 </body>
 </html>

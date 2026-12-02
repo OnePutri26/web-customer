@@ -31,6 +31,38 @@ const OTP_MAX_SEND_IP     = 15;    // kode per IP per jam
 const PASSWORD_MIN_LENGTH = 8;
 
 /* =========================================================
+   KOMPATIBILITAS HOSTING
+   Fungsi yang sering dinonaktifkan hosting dipanggil lewat helper aman.
+========================================================= */
+
+function yn_fn(string $name): bool
+{
+    static $disabled = null;
+    if ($disabled === null) {
+        $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
+    }
+    return function_exists($name) && !in_array(strtolower($name), $disabled, true);
+}
+
+function yn_strlen(string $s): int
+{
+    return yn_fn('mb_strlen') ? mb_strlen($s, 'UTF-8') : strlen(utf8_safe($s));
+}
+
+function yn_substr(string $s, int $start, ?int $len = null): string
+{
+    if (yn_fn('mb_substr')) {
+        return mb_substr($s, $start, $len, 'UTF-8');
+    }
+    return $len === null ? substr($s, $start) : substr($s, $start, $len);
+}
+
+function utf8_safe(string $s): string
+{
+    return preg_replace('/[\x80-\xBF]/', '', $s) ?? $s; /* hitung karakter tanpa mbstring */
+}
+
+/* =========================================================
    KONFIGURASI & KUNCI RAHASIA
 ========================================================= */
 
@@ -40,7 +72,20 @@ function otp_config(): array
     if ($cfg === null) {
         $file = __DIR__ . '/otp_config.php';
         $cfg = is_file($file) ? (array) include $file : [];
-        $cfg += ['smtp' => [], 'whatsapp' => [], 'sms' => [], 'status_pending' => 0, 'status_active' => 1, 'dev_log_file' => '', 'app_url' => ''];
+        $cfg += ['smtp' => [], 'whatsapp' => [], 'sms' => [], 'status_pending' => 0, 'status_active' => 1, 'dev_log_file' => '', 'app_url' => '', 'use_php_mail' => true];
+        /* Fonnte otomatis aktif jika token diisi */
+        if (empty($cfg['whatsapp']['provider']) && !empty($cfg['whatsapp']['fonnte_token'])) {
+            $cfg['whatsapp']['provider'] = 'fonnte';
+        }
+        /* Pengirim email default = username SMTP; buang spasi pada App Password Gmail */
+        if (!empty($cfg['smtp'])) {
+            if (empty($cfg['smtp']['from_email'])) {
+                $cfg['smtp']['from_email'] = (string) ($cfg['smtp']['username'] ?? '');
+            }
+            if (stripos((string) ($cfg['smtp']['host'] ?? ''), 'gmail') !== false) {
+                $cfg['smtp']['password'] = str_replace(' ', '', (string) ($cfg['smtp']['password'] ?? ''));
+            }
+        }
     }
     return $cfg;
 }
@@ -65,12 +110,24 @@ function otp_secret(): string
             return $key = $k;
         }
     }
-    $k = bin2hex(random_bytes(32));
-    if (@file_put_contents($file, "<?php\n/* Dibuat otomatis oleh config/otp.php. Jangan dibagikan. */\nreturn '" . $k . "';\n", LOCK_EX) === false) {
-        throw new RuntimeException('Tidak dapat membuat config/app_secret.php. Isi app_key di config/otp_config.php.');
+    /* Coba simpan kunci acak sekali (jika folder config bisa ditulis) */
+    if (@is_writable(__DIR__)) {
+        $k = bin2hex(random_bytes(32));
+        if (@file_put_contents($file, "<?php\n/* Dibuat otomatis oleh config/otp.php. Jangan dibagikan. */\nreturn '" . $k . "';\n", LOCK_EX) !== false) {
+            if (yn_fn('chmod')) {
+                @chmod($file, 0600);
+            }
+            return $key = $k;
+        }
     }
-    @chmod($file, 0600);
-    return $key = $k;
+    /*
+     * Folder config tidak bisa ditulis (umum di hosting): turunkan kunci yang
+     * stabil dan rahasia dari isi config/database.php (berisi kredensial DB,
+     * tidak terbaca lewat browser). Halaman TIDAK lagi gagal karena izin folder.
+     * Untuk keamanan terbaik tetap isi 'app_key' di config/otp_config.php.
+     */
+    $seed = (string) @file_get_contents(__DIR__ . '/database.php');
+    return $key = hash('sha256', 'yesnet-otp|' . $seed . '|' . __DIR__);
 }
 
 /* =========================================================
@@ -166,8 +223,8 @@ function yn_mask_email(string $email): string
         return '';
     }
     [$u, $d] = explode('@', $email, 2);
-    $show = mb_substr($u, 0, min(2, mb_strlen($u)));
-    return $show . str_repeat('•', max(3, mb_strlen($u) - 2)) . '@' . $d;
+    $show = yn_substr($u, 0, min(2, yn_strlen($u)));
+    return $show . str_repeat('•', max(3, yn_strlen($u) - 2)) . '@' . $d;
 }
 
 function yn_mask_phone(string $phone): string
@@ -235,6 +292,9 @@ function yn_session_guard(mysqli $conn, string $loginUrl = 'login.php'): void
         $_SESSION = [];
         session_regenerate_id(true);
         $_SESSION['login_error'] = 'Password akun Anda telah diubah. Silakan login kembali.';
+        if (function_exists('appRedirect')) {
+            appRedirect('login.php');
+        }
         yn_redirect($loginUrl);
     }
 }
@@ -249,25 +309,39 @@ function otp_ensure_table(mysqli $conn): void
     if ($done) {
         return;
     }
-    $conn->query("
-        CREATE TABLE IF NOT EXISTS otp_verifikasi (
-            id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-            user_id     INT NULL,
-            tujuan      VARCHAR(30) NOT NULL,
-            channel     VARCHAR(10) NOT NULL,
-            target_hash CHAR(64) NOT NULL,
-            otp_hash    CHAR(64) NOT NULL,
-            attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
-            expires_at  DATETIME NOT NULL,
-            used_at     DATETIME NULL DEFAULT NULL,
-            ip_address  VARCHAR(45) NULL DEFAULT NULL,
-            created_at  DATETIME NOT NULL,
-            PRIMARY KEY (id),
-            KEY idx_user_tujuan (user_id, tujuan),
-            KEY idx_target (target_hash, created_at),
-            KEY idx_ip (ip_address, created_at)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    ");
+    try {
+        $res = $conn->query("SHOW TABLES LIKE 'otp_verifikasi'");
+        $exists = $res && $res->num_rows > 0;
+    } catch (Throwable $e) {
+        $exists = false;
+    }
+    if (!$exists) {
+        try {
+            $conn->query("
+                CREATE TABLE IF NOT EXISTS otp_verifikasi (
+                    id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    user_id     INT NULL,
+                    tujuan      VARCHAR(30) NOT NULL,
+                    channel     VARCHAR(10) NOT NULL,
+                    target_hash CHAR(64) NOT NULL,
+                    otp_hash    CHAR(64) NOT NULL,
+                    attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                    expires_at  DATETIME NOT NULL,
+                    used_at     DATETIME NULL DEFAULT NULL,
+                    ip_address  VARCHAR(45) NULL DEFAULT NULL,
+                    created_at  DATETIME NOT NULL,
+                    PRIMARY KEY (id),
+                    KEY idx_user_tujuan (user_id, tujuan),
+                    KEY idx_target (target_hash, created_at),
+                    KEY idx_ip (ip_address, created_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ");
+        } catch (Throwable $e) {
+            error_log('[OTP] Tabel otp_verifikasi belum ada dan tidak bisa dibuat otomatis: ' . $e->getMessage()
+                . ' -> jalankan database/otp_verifikasi.sql lewat phpMyAdmin.');
+            throw new RuntimeException('Tabel otp_verifikasi belum tersedia.');
+        }
+    }
     $done = true;
 }
 
@@ -502,7 +576,7 @@ function otp_channels(): array
         || ($wa['provider'] ?? '') === 'meta' && !empty($wa['meta_token']) && !empty($wa['meta_phone_number_id'])
         || ($wa['provider'] ?? '') === 'generic' && !empty($wa['generic']['url']);
     return [
-        'email'    => $dev || !empty($cfg['smtp']['host']),
+        'email'    => $dev || (!empty($cfg['smtp']['host']) && yn_fn('stream_socket_client')) || (!empty($cfg['use_php_mail']) && yn_fn('mail')),
         'whatsapp' => $dev || $waReady,
         'sms'      => $dev || !empty($cfg['sms']['url']),
     ];
@@ -567,11 +641,8 @@ function otp_channels_real(string $channel): bool
 
 function otp_send_email(string $to, string $nama, string $code, string $tujuan): bool
 {
-    $smtp = otp_config()['smtp'];
-    if (empty($smtp['host'])) {
-        error_log('[OTP] SMTP belum dikonfigurasi.');
-        return false;
-    }
+    $cfg = otp_config();
+    $smtp = $cfg['smtp'];
     $judul = $tujuan === 'reset_password' ? 'Kode Reset Password YESNET' : 'Kode Verifikasi Akun YESNET';
     $sapaan = $nama !== '' ? $nama : 'Pelanggan YESNET';
     $text = "Halo {$sapaan},\r\n\r\n" . str_replace("\n", "\r\n", otp_message_text($code, $tujuan))
@@ -592,7 +663,39 @@ function otp_send_email(string $to, string $nama, string $code, string $tujuan):
         . '</td></tr><tr><td style="padding:16px 28px;background:#f8fafc;font-size:11px;color:#8492a6">Jika Anda tidak meminta kode ini, abaikan email ini.</td></tr>'
         . '</table></td></tr></table></body></html>';
 
-    return yn_smtp_send($smtp, $to, $judul, $text, $html);
+    if (!empty($smtp['host'])) {
+        return yn_smtp_send($smtp, $to, $judul, $text, $html);
+    }
+    if (!empty($cfg['use_php_mail'])) {
+        return yn_php_mail($smtp, $to, $judul, $text, $html);
+    }
+    error_log('[OTP] SMTP belum dikonfigurasi.');
+    return false;
+}
+
+/* Cadangan: fungsi mail() bawaan PHP/hosting (cPanel dsb.) jika SMTP belum diisi. */
+function yn_php_mail(array $smtp, string $to, string $subject, string $text, string $html): bool
+{
+    $host = preg_replace('/^www\./', '', (string) ($_SERVER['SERVER_NAME'] ?? 'localhost'));
+    $from = !empty($smtp['from_email']) ? (string) $smtp['from_email'] : 'no-reply@' . $host;
+    $boundary = 'yn_' . bin2hex(random_bytes(12));
+    $headers = 'From: =?UTF-8?B?' . base64_encode((string) ($smtp['from_name'] ?? 'YESNET')) . '?= <' . $from . ">\r\n"
+        . "MIME-Version: 1.0\r\n"
+        . 'Content-Type: multipart/alternative; boundary="' . $boundary . '"';
+    $body = "--{$boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        . chunk_split(base64_encode($text))
+        . "--{$boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        . chunk_split(base64_encode($html))
+        . "--{$boundary}--\r\n";
+    if (!yn_fn('mail')) {
+        error_log('[OTP] Fungsi mail() dinonaktifkan hosting. Isi konfigurasi SMTP di config/otp_config.php.');
+        return false;
+    }
+    $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $headers, '-f' . $from);
+    if (!$ok) {
+        error_log('[OTP] mail() gagal. Isi konfigurasi SMTP di config/otp_config.php.');
+    }
+    return $ok;
 }
 
 /* Klien SMTP ringan (STARTTLS / SSL, AUTH LOGIN). Tanpa library tambahan. */
@@ -604,6 +707,10 @@ function yn_smtp_send(array $smtp, string $to, string $subject, string $text, st
     $timeout = (int) ($smtp['timeout'] ?? 15);
     $remote = ($enc === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port;
 
+    if (!yn_fn('stream_socket_client')) {
+        error_log('[OTP] stream_socket_client() dinonaktifkan hosting; SMTP tidak dapat dipakai.');
+        return false;
+    }
     $ctx = stream_context_create(['ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'SNI_enabled' => true, 'peer_name' => $host]]);
     $fp = @stream_socket_client($remote, $errno, $errstr, $timeout, STREAM_CLIENT_CONNECT, $ctx);
     if (!$fp) {
@@ -639,6 +746,7 @@ function yn_smtp_send(array $smtp, string $to, string $subject, string $text, st
 
     if ($ok && $enc === 'tls') {
         $ok = $cmd('STARTTLS', [220])
+            && yn_fn('stream_socket_enable_crypto')
             && stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)
             && $cmd('EHLO ' . $ehloHost, [250]);
     }
@@ -763,7 +871,7 @@ function yn_http(string $method, string $url, array $data, array $headers = []):
         $headers[] = 'Content-Type: application/x-www-form-urlencoded';
     }
 
-    if (function_exists('curl_init')) {
+    if (yn_fn('curl_init') && yn_fn('curl_exec')) {
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
@@ -790,6 +898,10 @@ function yn_http(string $method, string $url, array $data, array $headers = []):
         'timeout' => 15,
         'ignore_errors' => true,
     ]]);
+    if (!ini_get('allow_url_fopen')) {
+        error_log('[OTP] curl & allow_url_fopen tidak tersedia di hosting.');
+        return [0, ''];
+    }
     $body = @file_get_contents($url, false, $ctx);
     $status = 0;
     foreach ($http_response_header ?? [] as $h) {

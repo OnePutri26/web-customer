@@ -199,6 +199,22 @@
     });
   });
 
+  /* ---------- deteksi otomatis: email -> Email, nomor -> WhatsApp ---------- */
+  $$('input[data-autochannel]').forEach(function (input) {
+    var box = d.getElementById(input.getAttribute('data-autochannel'));
+    if (!box) return;
+    var items = $$('.ca-item', box);
+    function detect() {
+      var v = input.value.trim(), ch = '';
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) ch = 'email';
+      else if (/^(\+62|62|0)8[1-9][\d\s\-]{6,14}$/.test(v)) ch = 'whatsapp';
+      box.classList.toggle('detected', !!ch);
+      items.forEach(function (it) { it.classList.toggle('on', it.getAttribute('data-ch') === ch); });
+    }
+    input.addEventListener('input', detect);
+    detect();
+  });
+
   /* ---------- kotak OTP 6 digit ---------- */
   $$('.otp-boxes').forEach(function (group) {
     var inputs = $$('input', group);

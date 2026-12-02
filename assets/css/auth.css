@@ -131,6 +131,18 @@ textarea.form-control{min-height:92px;resize:vertical;padding-top:13px}
 .channel-option.disabled{opacity:.5;cursor:not-allowed}
 .channel-option:has(input:focus-visible){outline:3px solid rgba(37,99,235,.35);outline-offset:2px}
 
+/* ---------- deteksi kanal otomatis (lupa password) ---------- */
+.channel-auto{display:grid;gap:8px;margin:-4px 0 18px;animation:slideUp .6s .3s var(--ease) both}
+.ca-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;background:#fff;font-size:12.5px;color:#516176;transition:border-color .3s,background .3s,transform .35s var(--spring),opacity .3s}
+.ca-item>i{width:30px;height:30px;flex-shrink:0;display:grid;place-items:center;border-radius:9px;background:var(--primary-light);color:var(--primary);font-size:15px;transition:transform .35s var(--spring)}
+.ca-item.wa>i{background:#e8f9ef;color:#16a34a}
+.ca-item b{color:var(--text-dark)}
+.ca-item em{color:var(--err);font-style:normal;font-weight:700}
+.channel-auto.detected .ca-item{opacity:.45}
+.channel-auto.detected .ca-item.on{opacity:1;border-color:var(--primary);background:#f7faff;transform:translateX(4px)}
+.channel-auto.detected .ca-item.wa.on{border-color:#16a34a;background:#f3fcf6}
+.ca-item.on>i{transform:scale(1.12) rotate(-6deg)}
+
 /* ---------- input OTP ---------- */
 .otp-target{display:flex;align-items:center;gap:12px;margin-bottom:18px;padding:12px 14px;border-radius:13px;background:#f6f9fd;border:1px solid var(--line);font-size:12.5px;color:#516176;animation:slideUp .6s .2s var(--ease) both}
 .otp-target i{font-size:18px;color:var(--primary)}

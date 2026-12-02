@@ -1,12 +1,50 @@
 <?php
 
+/*
+|--------------------------------------------------------------------------
+| Jika terjadi error fatal, tampilkan pesan yang jelas (bukan layar 500 kosong).
+| Detail error tetap hanya dicatat di error log server.
+|--------------------------------------------------------------------------
+*/
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
+register_shutdown_function(function () {
+    $err = error_get_last();
+    if (!$err || !in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        return;
+    }
+    error_log('[LOGIN] Fatal: ' . $err['message'] . ' di ' . $err['file'] . ':' . $err['line']);
+    if (!headers_sent()) {
+        http_response_code(500);
+        header('Content-Type: text/html; charset=UTF-8');
+    }
+    echo '<div style="font-family:Arial,sans-serif;max-width:520px;margin:60px auto;padding:24px;border-radius:14px;background:#fff1f2;color:#9f1239">'
+        . '<b>Halaman login sedang mengalami gangguan.</b><br>Silakan coba beberapa saat lagi atau hubungi admin YESNET.'
+        . '<br><small style="color:#64748b">Admin: buka cek_sistem.php untuk melihat penyebabnya.</small></div>';
+});
+
 session_start();
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 require_once __DIR__ . "/config/database.php";
 require_once __DIR__ . "/config/auth.php";
-require_once __DIR__ . "/config/otp.php";
+
+/*
+| Library OTP bersifat OPSIONAL untuk halaman login:
+| jika file belum di-upload atau gagal dimuat, login tetap berjalan normal.
+*/
+$otpReady = false;
+$otpLib = __DIR__ . "/config/otp.php";
+if (is_file($otpLib)) {
+    try {
+        require_once $otpLib;
+        $otpReady = function_exists('otp_registration_pending');
+    } catch (Throwable $ex) {
+        error_log('[LOGIN] Gagal memuat config/otp.php: ' . $ex->getMessage());
+    }
+}
 
 date_default_timezone_set("Asia/Jakarta");
 
@@ -18,7 +56,6 @@ $error = "";
 $success = "";
 $usernameInput = "";
 
-/* Mode "pelanggan lama": hanya menampilkan petunjuk; autentikasinya tetap sama. */
 /* Mode akun terdaftar (existing account): hanya menampilkan info; autentikasi tetap sama. */
 $modeExisting = (($_GET['mode'] ?? '') === 'existing');
 
@@ -185,10 +222,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     /* Akun baru yang belum verifikasi OTP -> lanjutkan verifikasi */
                     $pendingOtp = false;
-                    try {
-                        $pendingOtp = otp_registration_pending($conn, (int)$user['id']);
-                    } catch (Throwable $ex) {
-                        error_log('[LOGIN] Cek verifikasi OTP: ' . $ex->getMessage());
+                    if ($otpReady) {
+                        try {
+                            $pendingOtp = otp_registration_pending($conn, (int)$user['id']);
+                        } catch (Throwable $ex) {
+                            error_log('[LOGIN] Cek verifikasi OTP: ' . $ex->getMessage());
+                        }
                     }
 
                     if ($pendingOtp) {
@@ -199,7 +238,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'paket_id' => (int)($_SESSION['flow']['paket_id'] ?? 0),
                             'started' => time(),
                         ];
-                        yn_flash('otp', 'Akun Anda belum diverifikasi. Pilih metode untuk menerima kode OTP.');
+                        $_SESSION['flash_otp'] = 'Akun Anda belum diverifikasi. Pilih metode untuk menerima kode OTP.';
                         header('Location: verifikasi_otp.php');
                         exit;
                     }
@@ -229,7 +268,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['user_status'] = $user['status'];
 
                     /* sidik jari password: sesi otomatis batal jika password diganti */
-                    $_SESSION['pw_fp'] = yn_password_fingerprint((string)$user['password']);
+                    if (function_exists('yn_password_fingerprint')) {
+                        try {
+                            $_SESSION['pw_fp'] = yn_password_fingerprint((string)$user['password']);
+                        } catch (Throwable $ex) {
+                            error_log('[LOGIN] Sidik jari sesi: ' . $ex->getMessage());
+                        }
+                    }
 
                     $stmt->close();
 
