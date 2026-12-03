@@ -41,6 +41,27 @@ $csrf = yn_csrf('register');
 
 /*
 |--------------------------------------------------------------------------
+| ASSET (CSS/JS) + CACHE BUSTING
+|--------------------------------------------------------------------------
+| Versi diambil dari waktu modifikasi file. Jika file tidak ditemukan,
+| dicatat ke log server agar mudah dilacak (penyebab halaman tampil
+| polos tanpa styling).
+*/
+
+function registerAsset(string $relativePath): string
+{
+    $fullPath = __DIR__ . '/' . ltrim($relativePath, '/');
+
+    if (!is_file($fullPath)) {
+        error_log('[REGISTER] Asset tidak ditemukan: ' . $fullPath);
+        return $relativePath;
+    }
+
+    return $relativePath . '?v=' . (int) filemtime($fullPath);
+}
+
+/*
+|--------------------------------------------------------------------------
 | FORM DEFAULT
 |--------------------------------------------------------------------------
 */
@@ -348,21 +369,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
 
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="robots" content="noindex">
+<meta name="theme-color" content="#eef3fb">
 
 <title>Daftar Akun | YESNET</title>
 
 <link rel="icon" type="image/png" href="logo-yesnet.png">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-<link href="assets/css/yesnet-auth.css?v=<?= (int) @filemtime(__DIR__ . '/assets/css/yesnet-auth.css') ?>" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+
+<link href="<?= e(registerAsset('assets/css/register.css')) ?>" rel="stylesheet">
 
 </head>
 
-<body data-now="<?= time() ?>">
+<body class="page-register" data-now="<?= time() ?>">
 
+<!-- BACKGROUND BERGERAK -->
 <div class="page-background" aria-hidden="true">
     <div class="parallax-layer l1"><div class="circle circle-one"></div></div>
     <div class="parallax-layer l2"><div class="circle circle-two"></div></div>
@@ -378,17 +404,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <div class="auth-container">
 
-        <!-- PANEL KIRI -->
-
-        <section class="auth-info">
+        <!-- =============================================================
+             PANEL KIRI — BRANDING & ALUR PENDAFTARAN
+             ============================================================= -->
+        <section class="auth-info" aria-label="Tentang pendaftaran YESNET">
 
             <div class="info-content">
 
                 <div class="wifi-icon">
-                    <img src="logo-yesnet.png" alt="Logo YESNET">
+                    <img src="logo-yesnet.png" alt="Logo YESNET" width="168" height="64" decoding="async">
                 </div>
 
-                <h1>Bergabung<br>Bersama <span>YESNET</span></h1>
+                <h1>Bergabung <br>Bersama <span>YESNET</span></h1>
 
                 <p class="lead">
                     Buat akun pelanggan YESNET dan nikmati layanan internet
@@ -396,25 +423,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </p>
 
                 <ol class="flow-steps">
-                    <li class="current" style="--i:0"><span class="num">1</span><div><b>Isi data akun</b><small>Data diri, kontak, dan alamat pemasangan.</small></div></li>
-                    <li style="--i:1"><span class="num">2</span><div><b>Verifikasi OTP</b><small>Kode 6 digit via email, WhatsApp, atau SMS.</small></div></li>
-                    <li style="--i:2"><span class="num">3</span><div><b>Akun aktif</b><small>Login dan lanjutkan pilih paket.</small></div></li>
+                    <li class="current" style="--i:0">
+                        <span class="num">1</span>
+                        <div><b>Isi data akun</b><small>Data diri, kontak, dan alamat pemasangan.</small></div>
+                    </li>
+                    <li style="--i:1">
+                        <span class="num">2</span>
+                        <div><b>Verifikasi OTP</b><small>Kode 6 digit via email, WhatsApp, atau SMS.</small></div>
+                    </li>
+                    <li style="--i:2">
+                        <span class="num">3</span>
+                        <div><b>Akun aktif</b><small>Login dan lanjutkan pilih paket.</small></div>
+                    </li>
                 </ol>
+
+                <div class="info-badges">
+                    <span><i class="bi bi-lightning-charge-fill"></i> Koneksi stabil</span>
+                    <span><i class="bi bi-shield-check"></i> Data aman</span>
+                    <span><i class="bi bi-headset"></i> Support 24/7</span>
+                </div>
 
             </div>
 
         </section>
 
-        <!-- FORM REGISTER -->
-
+        <!-- =============================================================
+             PANEL KANAN — FORM REGISTER
+             ============================================================= -->
         <section class="auth-card">
 
-            <div class="stepper" aria-label="Tahap pendaftaran">
-                <div class="st current"><i>1</i><span>Data Akun</span></div>
-                <div class="bar"></div>
-                <div class="st"><i>2</i><span>Verifikasi OTP</span></div>
-                <div class="bar"></div>
-                <div class="st"><i>3</i><span>Selesai</span></div>
+            <div class="stepper" role="list" aria-label="Tahap pendaftaran">
+                <div class="st current" role="listitem" aria-current="step"><i>1</i><span>Data Akun</span></div>
+                <div class="bar" aria-hidden="true"></div>
+                <div class="st" role="listitem"><i>2</i><span>Verifikasi OTP</span></div>
+                <div class="bar" aria-hidden="true"></div>
+                <div class="st" role="listitem"><i>3</i><span>Selesai</span></div>
             </div>
 
             <div class="auth-header">
@@ -422,12 +465,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <p>Lengkapi semua data berikut. Setelah mendaftar, akun perlu diverifikasi dengan kode OTP.</p>
             </div>
 
-            <div class="alert alert-danger" id="formError" role="alert" <?= $error !== '' ? '' : 'hidden' ?>>
+            <div class="alert alert-danger" id="formError" role="alert" aria-live="assertive" <?= $error !== '' ? '' : 'hidden' ?>>
                 <i class="bi bi-exclamation-triangle-fill"></i>
                 <span data-msg><?= e($error) ?></span>
             </div>
 
-            <form method="POST" action="register.php" id="registerForm" autocomplete="on" data-loading data-validate novalidate>
+            <form method="POST" action="register.php" id="registerForm" autocomplete="on"
+                  data-loading data-validate data-overlay="registerOverlay" novalidate>
 
                 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
 
@@ -441,9 +485,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="form-group" style="--i:0">
                         <label for="nama" class="auth-label">Nama Lengkap <span class="req">*</span></label>
                         <div class="input-wrapper">
-                            <i class="bi bi-person input-icon"></i>
+                            <i class="bi bi-person input-icon" aria-hidden="true"></i>
                             <input type="text" class="form-control" id="nama" name="nama" placeholder="Sesuai KTP"
-                                value="<?= e($nama) ?>" required minlength="3" maxlength="100" autocomplete="name">
+                                value="<?= e($nama) ?>" required minlength="3" maxlength="100" autocomplete="name"
+                                data-msg="Nama lengkap 3-100 karakter, hanya huruf, spasi, titik, koma, atau tanda petik.">
                         </div>
                     </div>
 
@@ -451,7 +496,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="form-group" style="--i:1">
                         <label for="username" class="auth-label">Username <span class="req">*</span></label>
                         <div class="input-wrapper">
-                            <i class="bi bi-at input-icon"></i>
+                            <i class="bi bi-at input-icon" aria-hidden="true"></i>
                             <input type="text" class="form-control" id="username" name="username" placeholder="Contoh: pelanggan123"
                                 value="<?= e($username) ?>" required minlength="4" maxlength="50" pattern="[a-zA-Z0-9._\-]{4,50}"
                                 autocomplete="username" autocapitalize="none" spellcheck="false"
@@ -463,9 +508,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="form-group" style="--i:2">
                         <label for="email" class="auth-label">Email Aktif <span class="req">*</span></label>
                         <div class="input-wrapper">
-                            <i class="bi bi-envelope input-icon"></i>
+                            <i class="bi bi-envelope input-icon" aria-hidden="true"></i>
                             <input type="email" class="form-control" id="email" name="email" placeholder="nama@email.com"
-                                value="<?= e($email) ?>" required maxlength="120" autocomplete="email" autocapitalize="none">
+                                value="<?= e($email) ?>" required maxlength="120" autocomplete="email" autocapitalize="none"
+                                spellcheck="false">
                         </div>
                     </div>
 
@@ -473,7 +519,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="form-group" style="--i:3">
                         <label for="telephone" class="auth-label">Nomor Telepon / WhatsApp <span class="req">*</span></label>
                         <div class="input-wrapper">
-                            <i class="bi bi-whatsapp input-icon"></i>
+                            <i class="bi bi-whatsapp input-icon" aria-hidden="true"></i>
                             <input type="tel" class="form-control" id="telephone" name="telephone" placeholder="081234567890"
                                 value="<?= e($telephone) ?>" required minlength="10" maxlength="16" autocomplete="tel"
                                 inputmode="tel" data-phone="phoneHint" pattern="(\+62|62|0)8[1-9][0-9\s\-]{6,14}"
@@ -486,12 +532,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="form-group" style="--i:4">
                         <label for="password" class="auth-label">Password <span class="req">*</span></label>
                         <div class="input-wrapper">
-                            <i class="bi bi-lock input-icon"></i>
+                            <i class="bi bi-lock input-icon" aria-hidden="true"></i>
                             <input type="password" class="form-control" id="password" name="password" placeholder="Buat password"
                                 required minlength="<?= PASSWORD_MIN_LENGTH ?>" maxlength="72" autocomplete="new-password"
                                 data-strength="strengthBars" data-strength-label="strengthLabel" data-caps="capsWarn"
                                 pattern="(?=.*[A-Za-z])(?=.*[0-9]).{8,72}" data-msg="Password minimal 8 karakter dengan kombinasi huruf dan angka.">
-                            <button type="button" class="password-toggle" data-target="password" aria-label="Tampilkan password"><i class="bi bi-eye"></i></button>
+                            <button type="button" class="password-toggle" data-target="password" aria-label="Tampilkan password" aria-pressed="false"><i class="bi bi-eye"></i></button>
                         </div>
                         <div class="strength-bars" id="strengthBars" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
                         <div class="input-hint" id="strengthLabel">Minimal 8 karakter, kombinasi huruf dan angka.</div>
@@ -502,11 +548,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="form-group" style="--i:5">
                         <label for="password_confirm" class="auth-label">Konfirmasi Password <span class="req">*</span></label>
                         <div class="input-wrapper">
-                            <i class="bi bi-shield-lock input-icon"></i>
+                            <i class="bi bi-shield-lock input-icon" aria-hidden="true"></i>
                             <input type="password" class="form-control" id="password_confirm" name="password_confirm" placeholder="Masukkan ulang password"
                                 required minlength="<?= PASSWORD_MIN_LENGTH ?>" maxlength="72" autocomplete="new-password"
                                 data-match="password" data-match-hint="matchHint">
-                            <button type="button" class="password-toggle" data-target="password_confirm" aria-label="Tampilkan password"><i class="bi bi-eye"></i></button>
+                            <button type="button" class="password-toggle" data-target="password_confirm" aria-label="Tampilkan password" aria-pressed="false"><i class="bi bi-eye"></i></button>
                         </div>
                         <div class="input-hint" id="matchHint">Masukkan ulang password yang sama.</div>
                     </div>
@@ -515,20 +561,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="form-group full" style="--i:6">
                         <label for="nik" class="auth-label">NIK (Nomor Induk Kependudukan) <span class="req">*</span></label>
                         <div class="input-wrapper">
-                            <i class="bi bi-card-text input-icon"></i>
+                            <i class="bi bi-card-text input-icon" aria-hidden="true"></i>
                             <input type="text" class="form-control" id="nik" name="nik" placeholder="16 digit NIK sesuai KTP"
                                 value="<?= e($nik) ?>" required minlength="16" maxlength="16" pattern="[0-9]{16}"
                                 inputmode="numeric" autocomplete="off" data-digits="16" data-counter="nikCounter"
                                 data-msg="NIK wajib 16 digit angka.">
                         </div>
-                        <div class="input-hint"><i class="bi bi-lock-fill"></i> Data NIK hanya dipakai untuk administrasi layanan dan tidak ditampilkan publik. <span class="counter" id="nikCounter">0/16</span></div>
+                        <div class="input-hint">
+                            <i class="bi bi-lock-fill" aria-hidden="true"></i>
+                            Data NIK hanya dipakai untuk administrasi layanan dan tidak ditampilkan publik.
+                            <span class="counter" id="nikCounter">0/16</span>
+                        </div>
                     </div>
 
                     <!-- ALAMAT -->
                     <div class="form-group full" style="--i:7">
                         <label for="alamat" class="auth-label">Alamat Lengkap Pemasangan <span class="req">*</span></label>
                         <div class="input-wrapper textarea">
-                            <i class="bi bi-geo-alt input-icon"></i>
+                            <i class="bi bi-geo-alt input-icon" aria-hidden="true"></i>
                             <textarea class="form-control" id="alamat" name="alamat" rows="3" minlength="10" maxlength="500"
                                 placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan, kecamatan, kota" required autocomplete="street-address"
                                 data-msg="Alamat lengkap minimal 10 karakter."><?= e($alamat) ?></textarea>
@@ -539,7 +589,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 <button type="submit" class="auth-btn" id="registerButton" data-loading-text="Menyimpan pendaftaran...">
                     <i class="bi bi-person-plus"></i>
-                    Daftar &amp; Lanjut Verifikasi
+                    <span>Daftar &amp; Lanjut Verifikasi</span>
                 </button>
 
             </form>
@@ -559,7 +609,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 </main>
 
-<script src="assets/js/yesnet-auth.js?v=<?= (int) @filemtime(__DIR__ . '/assets/js/yesnet-auth.js') ?>" defer></script>
+<!-- OVERLAY PROSES: tampil setelah form lolos validasi & dikirim -->
+<div class="auth-overlay" id="registerOverlay" role="status" aria-live="polite" hidden>
+    <div class="overlay-box">
+        <div class="overlay-loader" aria-hidden="true">
+            <span></span><span></span><i class="bi bi-wifi"></i>
+        </div>
+        <p class="overlay-title">Memproses pendaftaran</p>
+        <p class="overlay-text">Mohon tunggu sebentar...</p>
+        <ol class="overlay-steps">
+            <li data-text="Memeriksa kelengkapan data Anda...">Validasi data</li>
+            <li data-text="Menyimpan akun pelanggan baru...">Menyimpan pendaftaran</li>
+            <li data-text="Menyiapkan halaman verifikasi OTP...">Menyiapkan verifikasi OTP</li>
+        </ol>
+    </div>
+</div>
+
+<script src="<?= e(registerAsset('assets/js/register.js')) ?>" defer></script>
 
 </body>
 </html>

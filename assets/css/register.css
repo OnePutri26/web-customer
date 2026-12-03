@@ -1,343 +1,1135 @@
-* {
-    box-sizing: border-box;
+/* ==========================================================================
+   YESNET — Stylesheet Halaman Register
+   File   : assets/css/register.css
+   Warna  : Biru (selaras dengan halaman Login YESNET)
+   ========================================================================== */
+
+/* ---------- 1. TOKENS ---------- */
+:root {
+    --yn-navy-950: #0f2f5c;
+    --yn-navy-900: #143d73;
+    --yn-navy-800: #17457f;
+    --yn-navy-700: #1a56a6;
+    --yn-brand-1: #173f78;   /* biru tua (sama dgn login) */
+    --yn-brand-2: #1d62ad;   /* biru terang (sama dgn login) */
+    --yn-brand-soft: #a9cdf5;
+    --yn-blue-600: #1d4ed8;
+    --yn-blue-500: #2563eb;
+    --yn-blue-400: #3b82f6;
+    --yn-blue-100: #dbeafe;
+    --yn-blue-50:  #eff6ff;
+    --yn-sky-400:  #38bdf8;
+
+    --yn-red-600:  #d1121c;
+    --yn-red-500:  #e3242b;
+    --yn-red-400:  #f2545b;
+    --yn-red-50:   #fef2f2;
+
+    --yn-green-600: #16a34a;
+    --yn-green-50:  #f0fdf4;
+    --yn-amber-500: #f59e0b;
+
+    --yn-ink-900: #0f172a;
+    --yn-ink-700: #334155;
+    --yn-ink-500: #64748b;
+    --yn-ink-400: #94a3b8;
+    --yn-line:    #d9e4f3;
+    --yn-field:   #eef4fd;
+
+    --yn-radius-xl: 28px;
+    --yn-radius-lg: 18px;
+    --yn-radius-md: 14px;
+
+    --yn-shadow-card: 0 30px 70px -24px rgba(23, 63, 120, .28), 0 10px 30px -12px rgba(23, 63, 120, .18);
+    --yn-shadow-btn:  0 14px 28px -12px rgba(23, 63, 120, .6);
+
+    --yn-ease: cubic-bezier(.22, 1, .36, 1);
+    --yn-font: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
 }
+
+/* ---------- 2. RESET ---------- */
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html { -webkit-text-size-adjust: 100%; }
 
 body {
     margin: 0;
     min-height: 100vh;
-    font-family: "Segoe UI", Arial, sans-serif;
-    color: #111827;
-    background:
-        radial-gradient(circle at 10% 20%, rgba(59, 130, 246, 0.25), transparent 30%),
-        radial-gradient(circle at 90% 80%, rgba(14, 165, 233, 0.25), transparent 30%),
-        linear-gradient(135deg, #07111f, #0b1f38, #0f3557);
-    overflow: auto;
+    min-height: 100dvh;
+    font-family: var(--yn-font);
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--yn-ink-900);
+    background: #eef3fb;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
 }
 
-body::before,
-body::after {
-    content: "";
+img { max-width: 100%; display: block; }
+a { color: var(--yn-blue-500); }
+button, input, textarea, select { font: inherit; }
+
+/* ---------- 3. BACKGROUND ANIMASI ---------- */
+.page-background {
     position: fixed;
+    inset: 0;
     z-index: 0;
-    width: 360px;
-    height: 360px;
-    border-radius: 50%;
+    overflow: hidden;
     pointer-events: none;
-    opacity: .7;
+    background:
+        radial-gradient(900px 600px at 8% 0%, rgba(191, 214, 246, .7), transparent 60%),
+        radial-gradient(900px 600px at 100% 100%, rgba(205, 222, 245, .8), transparent 60%),
+        linear-gradient(130deg, #f5f8fd, #e9f0fb, #f3f7fd, #e4edf9);
+    background-size: 100% 100%, 100% 100%, 300% 300%;
+    animation: ynGradient 22s ease-in-out infinite;
+}
+
+/* Grid halus ala jaringan */
+.page-background::before {
+    content: "";
+    position: absolute;
+    inset: -50%;
+    background-image:
+        linear-gradient(rgba(26, 86, 166, .035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(26, 86, 166, .035) 1px, transparent 1px);
+    background-size: 46px 46px;
+    mask-image: radial-gradient(circle at center, #000 0%, transparent 65%);
+    -webkit-mask-image: radial-gradient(circle at center, #000 0%, transparent 65%);
+    animation: ynGridDrift 40s linear infinite;
+}
+
+.parallax-layer {
+    position: absolute;
+    inset: 0;
+    transform: translate3d(calc(var(--px, 0) * var(--depth, 10px)), calc(var(--py, 0) * var(--depth, 10px)), 0);
+    transition: transform .6s var(--yn-ease);
+}
+.parallax-layer.l1 { --depth: 18px; }
+.parallax-layer.l2 { --depth: -28px; }
+.parallax-layer.l3 { --depth: 40px; }
+
+.circle {
+    position: absolute;
+    border-radius: 50%;
     filter: blur(2px);
+    opacity: .9;
+    will-change: transform;
+}
+.circle-one {
+    width: 460px; height: 460px;
+    top: -140px; left: -120px;
+    background: rgba(198, 217, 245, .55);
+    animation: ynFloatA 18s ease-in-out infinite;
+}
+.circle-two {
+    width: 520px; height: 520px;
+    right: -160px; bottom: -180px;
+    background: rgba(203, 219, 240, .6);
+    animation: ynFloatB 22s ease-in-out infinite;
+}
+.circle-three {
+    width: 160px; height: 160px;
+    top: 62%; left: 14%;
+    background: rgba(214, 227, 246, .5);
+    animation: ynFloatC 26s ease-in-out infinite;
 }
 
-body::before {
-    top: -170px;
-    left: -130px;
-    background: rgba(59, 130, 246, .16);
+@keyframes ynGradient {
+    0%, 100% { background-position: 0 0, 0 0, 0% 50%; }
+    50%      { background-position: 0 0, 0 0, 100% 50%; }
+}
+@keyframes ynGridDrift {
+    from { transform: translate3d(0, 0, 0); }
+    to   { transform: translate3d(46px, 46px, 0); }
+}
+@keyframes ynFloatA {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    50%      { transform: translate(90px, 70px) scale(1.12); }
+}
+@keyframes ynFloatB {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    50%      { transform: translate(-80px, -60px) scale(1.08); }
+}
+@keyframes ynFloatC {
+    0%, 100% { transform: translate(0, 0); }
+    33%      { transform: translate(-120px, 60px); }
+    66%      { transform: translate(60px, -80px); }
 }
 
-body::after {
-    right: -150px;
-    bottom: -190px;
-    background: rgba(14, 165, 233, .14);
+/* ---------- 4. TOMBOL KEMBALI ---------- */
+.back-button {
+    position: fixed;
+    top: 20px;
+    left: 20px;
+    z-index: 20;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px 10px 14px;
+    color: var(--yn-brand-1);
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: none;
+    border: 1px solid #e3ebf6;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 8px 20px -10px rgba(23, 63, 120, .35);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: background .25s, transform .25s var(--yn-ease), border-color .25s;
+    animation: ynFadeIn .6s var(--yn-ease) both;
 }
+.back-button i { font-size: 16px; transition: transform .25s var(--yn-ease); }
+.back-button:hover { background: #fff; border-color: #c9daf1; box-shadow: 0 12px 24px -10px rgba(23, 63, 120, .45); }
+.back-button:hover i { transform: translateX(-3px); }
+.back-button:focus-visible { outline: 3px solid var(--yn-blue-400); outline-offset: 2px; }
 
-.register-wrapper {
+/* ---------- 5. WRAPPER & CONTAINER ---------- */
+.auth-wrapper {
+    position: relative;
+    z-index: 1;
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 25px;
-    position: relative;
-    z-index: 2;
+    padding: 84px 28px 40px;
 }
 
-.register-card {
-    position: relative;
+.auth-container {
     width: 100%;
-    max-width: 1120px;
-    min-height: 720px;
-    max-height: 90vh;
-    margin: 0;
-    padding: 52px 58px 52px 510px;
-    overflow-y: auto;
-    overflow-x: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 28px;
-    background: rgba(255, 255, 255, 0.97);
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
+    max-width: 1180px;
+    display: grid;
+    grid-template-columns: minmax(340px, 0.82fr) 1.18fr;
+    border-radius: var(--yn-radius-xl);
+    background: #fff;
+    box-shadow: var(--yn-shadow-card);
+    overflow: hidden;
+    animation: ynRise .8s var(--yn-ease) both;
+    transition: opacity .35s ease, transform .35s var(--yn-ease), filter .35s ease;
 }
 
-.register-card::before {
-    content: "Internet Cepat.\A Tanpa Batas.";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 42%;
+@keyframes ynRise {
+    from { opacity: 0; transform: translateY(40px) scale(.985); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes ynFadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+@keyframes ynSlideUp {
+    from { opacity: 0; transform: translateY(18px); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* Transisi keluar halaman (ke OTP / login / beranda) */
+body.is-leaving .auth-container {
+    opacity: 0;
+    transform: translateY(-16px) scale(.98);
+    filter: blur(2px);
+}
+body.is-leaving .back-button { opacity: 0; transition: opacity .25s; }
+
+/* ---------- 6. PANEL KIRI (INFO) ---------- */
+.auth-info {
+    position: relative;
     display: flex;
-    align-items: center;
-    padding: 220px 54px 100px;
-    color: #ffffff;
-    white-space: pre;
-    font-size: 38px;
-    font-weight: 700;
-    line-height: 1.15;
+    flex-direction: column;
+    padding: 48px 44px;
+    color: #fff;
     background:
-        radial-gradient(circle at 20% 25%, rgba(96, 165, 250, .25), transparent 28%),
-        linear-gradient(145deg, rgba(37, 99, 235, 0.35), rgba(14, 165, 233, 0.08)),
-        linear-gradient(135deg, #07111f, #0b1f38, #0f3557);
-    border-right: 1px solid rgba(255, 255, 255, .12);
+        radial-gradient(420px 320px at 85% 10%, rgba(255, 255, 255, .12), transparent 70%),
+        linear-gradient(155deg, var(--yn-brand-1) 0%, #1a539a 55%, var(--yn-brand-2) 100%);
+    overflow: hidden;
+    isolation: isolate;
 }
 
-.register-card::after {
-    content: "Kecepatan internet stabil\A\A Pembayaran aman dan mudah\A\A Dukungan pelanggan 24/7";
+/* Ornamen sinyal Wi-Fi */
+.auth-info::before,
+.auth-info::after {
+    content: "";
     position: absolute;
-    top: 410px;
-    left: 50px;
-    z-index: 0;
-    padding-left: 16px;
-    color: rgba(255, 255, 255, 0.85);
-    white-space: pre;
+    z-index: -1;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, .12);
+    pointer-events: none;
+}
+.auth-info::before {
+    width: 300px; height: 300px;
+    right: -60px; top: -90px;
+    box-shadow: 0 0 0 60px rgba(255, 255, 255, .025), 0 0 0 120px rgba(255, 255, 255, .02);
+    animation: ynPulseRing 8s ease-in-out infinite;
+}
+.auth-info::after {
+    width: 200px; height: 200px;
+    right: -10px; top: -40px;
+    border-color: rgba(255, 255, 255, .14);
+    animation: ynPulseRing 6s ease-in-out infinite reverse;
+}
+@keyframes ynPulseRing {
+    0%, 100% { transform: scale(1); opacity: .8; }
+    50%      { transform: scale(1.06); opacity: 1; }
+}
+
+.info-content {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    height: 100%;
+}
+.info-content > * { animation: ynSlideUp .7s var(--yn-ease) both; }
+.info-content > *:nth-child(1) { animation-delay: .15s; }
+.info-content > *:nth-child(2) { animation-delay: .25s; }
+.info-content > *:nth-child(3) { animation-delay: .35s; }
+.info-content > *:nth-child(4) { animation-delay: .45s; }
+.info-content > *:nth-child(5) { animation-delay: .55s; }
+
+/* Logo diletakkan di plat putih agar warna navy & merah tetap kontras */
+.wifi-icon {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 16px;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, .9);
+    border: 1px solid rgba(255, 255, 255, .45);
+    box-shadow: 0 12px 30px -12px rgba(8, 30, 66, .5);
+}
+.wifi-icon img {
+    width: 168px;
+    height: auto;
+    max-height: 64px;
+    object-fit: contain;
+    image-rendering: auto;
+}
+
+.auth-info h1 {
+    margin: 8px 0 0;
+    font-size: clamp(28px, 2.6vw, 38px);
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -.02em;
+}
+.auth-info h1 span {
+    background: linear-gradient(90deg, var(--yn-brand-soft), #d6e8fc 45%, var(--yn-brand-soft));
+    background-size: 200% auto;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: ynShine 6s linear infinite;
+}
+@keyframes ynShine { to { background-position: 200% center; } }
+
+.auth-info .lead {
+    margin: 0;
+    color: rgba(232, 240, 252, .88);
+    font-size: 15px;
+    line-height: 1.7;
+    max-width: 380px;
+}
+
+/* Timeline langkah */
+.flow-steps {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.flow-steps li {
+    position: relative;
+    display: flex;
+    gap: 14px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    border: 1px solid transparent;
+    transition: background .3s, border-color .3s;
+    animation: ynSlideUp .6s var(--yn-ease) both;
+    animation-delay: calc(.5s + var(--i, 0) * .1s);
+}
+.flow-steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 31px;
+    top: 48px;
+    bottom: -10px;
+    width: 2px;
+    background: linear-gradient(rgba(255, 255, 255, .25), rgba(255, 255, 255, .05));
+}
+.flow-steps .num {
+    flex: 0 0 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
     font-size: 14px;
-    line-height: 1.2;
-    border-left: 2px solid rgba(147, 197, 253, .55);
+    font-weight: 700;
+    color: rgba(255, 255, 255, .8);
+    background: rgba(255, 255, 255, .14);
+    border: 1px solid rgba(255, 255, 255, .28);
+    position: relative;
+    z-index: 1;
+}
+.flow-steps li div { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
+.flow-steps b { font-size: 15px; font-weight: 700; color: #fff; }
+.flow-steps small { font-size: 13px; color: rgba(219, 232, 250, .82); line-height: 1.5; }
+
+.flow-steps li.current {
+    background: rgba(255, 255, 255, .07);
+    border-color: rgba(255, 255, 255, .12);
+}
+.flow-steps li.current .num {
+    color: var(--yn-brand-1);
+    background: #fff;
+    border-color: transparent;
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, .6);
+    animation: ynBeacon 2.2s ease-out infinite;
+}
+.flow-steps li.done .num {
+    color: var(--yn-brand-1);
+    background: var(--yn-brand-soft);
+    border-color: transparent;
+}
+@keyframes ynBeacon {
+    0%   { box-shadow: 0 0 0 0 rgba(255, 255, 255, .5); }
+    70%  { box-shadow: 0 0 0 12px rgba(255, 255, 255, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
 }
 
-.register-logo {
-    position: absolute;
-    top: 60px;
-    left: 54px;
-    z-index: 1;
-    width: 260px;
-    height: 100px;
+.info-badges {
+    margin-top: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 8px;
+}
+.info-badges span {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, .9);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .07);
+    border: 1px solid rgba(255, 255, 255, .12);
+}
+.info-badges i { color: var(--yn-brand-soft); font-size: 14px; }
+
+/* ---------- 7. PANEL KANAN (CARD FORM) ---------- */
+.auth-card {
+    position: relative;
+    padding: 44px 52px 40px;
+    background: #fff;
+    min-width: 0;
+}
+
+/* Stepper modern */
+.stepper {
     display: flex;
     align-items: center;
-    justify-content: flex-start;
+    gap: 10px;
+    margin-bottom: 30px;
+    padding: 14px 18px;
+    border-radius: 18px;
+    background: #f5f8fd;
+    border: 1px solid #e3ebf6;
+    animation: ynSlideUp .6s var(--yn-ease) .15s both;
+}
+.stepper .st {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 auto;
+    color: var(--yn-ink-400);
+    font-size: 13.5px;
+    font-weight: 600;
+    transition: color .4s;
+}
+.stepper .st i {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    font-style: normal;
+    font-size: 13px;
+    font-weight: 700;
+    border-radius: 50%;
+    color: var(--yn-ink-500);
+    background: #fff;
+    border: 2px solid var(--yn-line);
+    transition: background .45s var(--yn-ease), border-color .45s, color .45s, transform .45s var(--yn-ease), box-shadow .45s;
+}
+.stepper .st.current { color: var(--yn-navy-800); }
+.stepper .st.current i {
+    color: #fff;
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--yn-brand-1), var(--yn-brand-2));
+    box-shadow: 0 6px 16px -4px rgba(23, 63, 120, .55), 0 0 0 4px rgba(29, 98, 173, .12);
+    transform: scale(1.06);
+}
+.stepper .st.done { color: var(--yn-navy-800); }
+.stepper .st.done i {
+    color: #fff;
+    border-color: transparent;
+    background: var(--yn-green-600);
+    font-size: 0;
+}
+.stepper .st.done i::before {
+    content: "";
+    width: 14px;
+    height: 14px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='white'%3E%3Cpath d='M13.5 3.8a1.1 1.1 0 0 1 0 1.6l-6.6 6.6a1.1 1.1 0 0 1-1.6 0L2.5 9.2a1.1 1.1 0 1 1 1.6-1.6l2 2 5.8-5.8a1.1 1.1 0 0 1 1.6 0z'/%3E%3C/svg%3E") center / contain no-repeat;
+    animation: ynPop .35s var(--yn-ease);
+}
+.stepper .bar {
+    position: relative;
+    flex: 1 1 auto;
+    height: 4px;
+    min-width: 24px;
+    border-radius: 99px;
+    background: var(--yn-line);
     overflow: hidden;
 }
-
-.register-logo img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    object-position: left center;
-}
-
-.register-header {
-    position: relative;
-    z-index: 1;
-    margin-bottom: 30px;
-    text-align: left;
-}
-
-.register-header h1 {
-    margin: 0 0 8px;
-    color: #111827;
-    font-size: 26px;
-    font-weight: 700;
-    line-height: 1.25;
-}
-
-.register-header p {
-    margin: 0;
-    color: #6b7280;
-    font-size: 14px;
-    line-height: 1.6;
-}
-
-.alert {
-    position: relative;
-    z-index: 1;
-    margin-bottom: 20px;
-    padding: 12px 15px;
-    border: 0;
-    border-radius: 12px;
-    font-size: 14px;
-}
-
-form {
-    position: relative;
-    z-index: 1;
-}
-
-.row {
-    margin-right: 0;
-    margin-left: 0;
-}
-
-.row > [class*="col-"] {
-    width: 50%;
-    padding-right: 8px;
-    padding-left: 8px;
-}
-
-.row {
-    margin-right: -8px;
-    margin-left: -8px;
-}
-
-.form-label {
-    display: block;
-    margin-bottom: 7px;
-    color: #374151;
-    font-size: 14px;
-    font-weight: 600;
-}
-
-.input-group {
-    display: flex;
-    position: relative;
-    flex-wrap: nowrap;
-}
-
-.input-group-text {
+.stepper .bar::after {
+    content: "";
     position: absolute;
-    top: 50%;
-    left: 15px;
-    z-index: 3;
-    padding: 0;
-    transform: translateY(-50%);
-    color: #9ca3af;
-    background: transparent;
-    border: 0;
-    font-size: 17px;
+    inset: 0;
+    width: calc(var(--p, 0) * 100%);
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--yn-brand-1), var(--yn-brand-2));
+    transition: width .6s var(--yn-ease);
 }
+
+.auth-header {
+    margin-bottom: 24px;
+    animation: ynSlideUp .6s var(--yn-ease) .22s both;
+}
+.auth-header h2 {
+    margin: 0 0 6px;
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: -.02em;
+    color: var(--yn-brand-1);
+}
+.auth-header p {
+    margin: 0;
+    font-size: 14.5px;
+    color: var(--yn-ink-500);
+    max-width: 560px;
+}
+
+/* ---------- 8. ALERT ---------- */
+.alert {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 22px;
+    padding: 14px 16px;
+    border-radius: var(--yn-radius-md);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.5;
+    animation: ynAlertIn .5s var(--yn-ease) both;
+}
+.alert i { font-size: 18px; line-height: 1.2; flex-shrink: 0; }
+.alert-danger {
+    color: #991b1b;
+    background: var(--yn-red-50);
+    border: 1px solid #fecaca;
+    border-left: 4px solid var(--yn-red-500);
+}
+.alert-success {
+    color: #166534;
+    background: var(--yn-green-50);
+    border: 1px solid #bbf7d0;
+    border-left: 4px solid var(--yn-green-600);
+}
+.alert-info {
+    color: #1e3a8a;
+    background: var(--yn-blue-50);
+    border: 1px solid var(--yn-blue-100);
+    border-left: 4px solid var(--yn-blue-500);
+}
+.alert.shake { animation: ynShake .5s ease both; }
+@keyframes ynAlertIn {
+    from { opacity: 0; transform: translateY(-8px); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes ynShake {
+    0%, 100% { transform: translateX(0); }
+    20% { transform: translateX(-7px); }
+    40% { transform: translateX(6px); }
+    60% { transform: translateX(-4px); }
+    80% { transform: translateX(2px); }
+}
+
+/* ---------- 9. FORM ---------- */
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 20px;
+}
+.form-group {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    animation: ynSlideUp .55s var(--yn-ease) both;
+    animation-delay: calc(.3s + var(--i, 0) * .06s);
+}
+.form-group.full { grid-column: 1 / -1; }
+
+.auth-label {
+    margin-bottom: 7px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--yn-ink-700);
+    transition: color .2s;
+}
+.auth-label .req { color: var(--yn-red-500); margin-left: 2px; }
+.form-group:focus-within .auth-label { color: var(--yn-navy-700); }
+
+.input-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+.input-icon {
+    position: absolute;
+    left: 16px;
+    top: 50%;
+    z-index: 2;
+    font-size: 17px;
+    line-height: 1;
+    color: var(--yn-ink-400);
+    transform: translateY(-50%);
+    pointer-events: none;
+    transition: color .25s, transform .25s var(--yn-ease);
+}
+.input-wrapper.textarea { align-items: flex-start; }
+.input-wrapper.textarea .input-icon { top: 16px; transform: none; }
 
 .form-control {
     width: 100%;
-    height: 48px;
-    padding: 10px 44px;
-    color: #111827;
-    background: #f9fafb;
-    border: 1px solid #e5e7eb;
-    border-radius: 12px !important;
-    font-family: inherit;
-    font-size: 14px;
-    transition: all 0.2s ease;
+    height: 50px;
+    padding: 0 16px 0 46px;
+    font-size: 14.5px;
+    color: var(--yn-ink-900);
+    background: var(--yn-field);
+    border: 1.5px solid var(--yn-line);
+    border-radius: var(--yn-radius-md);
+    outline: none;
+    appearance: none;
+    -webkit-appearance: none;
+    transition: border-color .25s, background-color .25s, box-shadow .3s var(--yn-ease);
 }
-
-.form-control:hover {
-    border-color: #cbd5e1;
-}
-
+.form-control::placeholder { color: #a3b1c6; }
+.form-control:hover { border-color: #bcd0ec; }
 .form-control:focus {
-    color: #111827;
-    background: #ffffff;
-    border-color: #3b82f6;
-    box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1);
+    background: #fff;
+    border-color: var(--yn-navy-700);
+    box-shadow: 0 0 0 4px rgba(29, 98, 173, .14);
 }
+.input-wrapper:focus-within .input-icon {
+    color: var(--yn-navy-700);
+    transform: translateY(-50%) scale(1.1);
+}
+.input-wrapper.textarea:focus-within .input-icon { transform: scale(1.1); }
 
 textarea.form-control {
-    height: 92px;
-    min-height: 92px;
+    height: auto;
+    min-height: 104px;
+    padding-top: 13px;
+    padding-bottom: 13px;
+    line-height: 1.55;
     resize: vertical;
 }
 
-.input-group:focus-within .input-group-text {
-    color: #2563eb;
-}
+/* Ruang untuk tombol mata password */
+.input-wrapper:has(.password-toggle) .form-control { padding-right: 50px; }
+.input-wrapper .form-control[type="password"],
+.input-wrapper .form-control[data-strength],
+.input-wrapper .form-control[data-match] { padding-right: 50px; }
 
-.input-group > .btn {
+.password-toggle {
     position: absolute;
+    right: 8px;
     top: 50%;
-    right: 9px;
-    z-index: 3;
-    width: 31px;
-    height: 31px;
+    z-index: 2;
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
     padding: 0;
-    transform: translateY(-50%);
-    color: #9ca3af;
+    color: var(--yn-ink-400);
     background: transparent;
     border: 0;
-    border-radius: 7px;
+    border-radius: 10px;
+    cursor: pointer;
+    transform: translateY(-50%);
+    transition: color .2s, background .2s;
+}
+.password-toggle:hover { color: var(--yn-blue-500); background: var(--yn-blue-50); }
+.password-toggle:focus-visible { outline: 2px solid var(--yn-blue-400); outline-offset: 1px; }
+.password-toggle i { font-size: 17px; }
+
+/* Status validasi */
+.form-group.has-error .form-control {
+    border-color: var(--yn-red-500);
+    background: #fffafa;
+}
+.form-group.has-error .form-control:focus { box-shadow: 0 0 0 4px rgba(227, 36, 43, .14); }
+.form-group.has-error .input-icon { color: var(--yn-red-500); }
+.form-group.has-error .input-wrapper { animation: ynShake .4s ease; }
+
+.form-group.is-valid .form-control { border-color: #86efac; }
+.form-group.is-valid .input-icon { color: var(--yn-green-600); }
+
+.field-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin-top: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--yn-red-600);
+    line-height: 1.45;
+    animation: ynAlertIn .3s var(--yn-ease) both;
+}
+.field-error::before {
+    content: "!";
+    flex: 0 0 15px;
+    height: 15px;
+    margin-top: 1px;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 800;
+    color: #fff;
+    border-radius: 50%;
+    background: var(--yn-red-500);
 }
 
-.input-group > .btn:hover,
-.input-group > .btn:focus {
-    color: #2563eb;
-    background: #eff6ff;
-    box-shadow: none;
+.input-hint {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 7px;
+    font-size: 12.5px;
+    color: var(--yn-ink-500);
+    line-height: 1.45;
+    transition: color .25s;
+}
+.input-hint.ok   { color: var(--yn-green-600); }
+.input-hint.warn { color: #b45309; }
+.input-hint.bad  { color: var(--yn-red-600); }
+.input-hint .counter {
+    margin-left: auto;
+    padding: 2px 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    border-radius: 99px;
+    color: var(--yn-ink-500);
+    background: #f1f5f9;
+    transition: color .25s, background .25s;
+}
+.input-hint .counter.full { color: var(--yn-green-600); background: var(--yn-green-50); }
+
+/* Indikator kekuatan password */
+.strength-bars {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+    margin-top: 9px;
+}
+.strength-bars span {
+    height: 4px;
+    border-radius: 99px;
+    background: var(--yn-line);
+    transition: background .35s var(--yn-ease), transform .35s var(--yn-ease);
+    transform-origin: left;
+}
+.strength-bars[data-level="1"] span:nth-child(-n+1) { background: var(--yn-red-500); }
+.strength-bars[data-level="2"] span:nth-child(-n+2) { background: var(--yn-amber-500); }
+.strength-bars[data-level="3"] span:nth-child(-n+3) { background: #22c55e; }
+.strength-bars[data-level="4"] span:nth-child(-n+4) { background: var(--yn-green-600); }
+
+.caps-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 7px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #92400e;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    align-self: flex-start;
+    animation: ynAlertIn .25s var(--yn-ease) both;
 }
 
-.btn-register {
+/* ---------- 10. TOMBOL UTAMA ---------- */
+.auth-btn {
+    position: relative;
     width: 100%;
-    height: 52px;
+    height: 56px;
+    margin-top: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 0 22px;
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: .01em;
+    color: #fff;
+    border: 0;
+    border-radius: 16px;
+    background: linear-gradient(90deg, var(--yn-brand-1) 0%, var(--yn-brand-2) 60%, #2a78c9 100%);
+    background-size: 160% 100%;
+    background-position: 0% 50%;
+    box-shadow: var(--yn-shadow-btn);
+    cursor: pointer;
+    overflow: hidden;
+    isolation: isolate;
+    transition: transform .3s var(--yn-ease), box-shadow .3s, background-position .6s var(--yn-ease), opacity .3s;
+    animation: ynSlideUp .6s var(--yn-ease) .8s both;
+}
+.auth-btn i { font-size: 18px; transition: transform .3s var(--yn-ease); }
+.auth-btn::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -60%;
+    z-index: -1;
+    width: 45%;
+    height: 100%;
+    background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .35), transparent);
+    transform: skewX(-20deg);
+    transition: left .7s var(--yn-ease);
+}
+.auth-btn:hover {
+    transform: translateY(-2px) scale(1.015);
+    background-position: 100% 50%;
+    box-shadow: 0 20px 36px -14px rgba(23, 63, 120, .65);
+}
+.auth-btn:hover::after { left: 120%; }
+.auth-btn:hover i { transform: scale(1.12) rotate(-6deg); }
+.auth-btn:active { transform: translateY(0) scale(.985); }
+.auth-btn:focus-visible { outline: 3px solid rgba(29, 98, 173, .45); outline-offset: 3px; }
+
+.auth-btn .btn-spinner {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, .35);
+    border-top-color: #fff;
+    animation: ynSpin .8s linear infinite;
+}
+.auth-btn.is-loading {
+    cursor: progress;
+    pointer-events: none;
+    transform: none;
+    background-position: 50% 50%;
+}
+.auth-btn.is-loading::after {
+    left: -60%;
+    animation: ynSweep 1.3s ease-in-out infinite;
+}
+.auth-btn:disabled:not(.is-loading) { opacity: .6; cursor: not-allowed; }
+
+@keyframes ynSpin { to { transform: rotate(360deg); } }
+@keyframes ynSweep {
+    from { left: -60%; }
+    to   { left: 130%; }
+}
+
+/* Tombol sekunder (dipakai halaman OTP / login) */
+.auth-btn-outline {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 46px;
+    padding: 0 18px;
+    font-weight: 600;
+    color: var(--yn-navy-700);
+    background: #fff;
+    border: 1.5px solid var(--yn-line);
+    border-radius: 14px;
+    cursor: pointer;
+    text-decoration: none;
+    transition: border-color .2s, color .2s, transform .25s var(--yn-ease), background .2s;
+}
+.auth-btn-outline:hover:not(:disabled) { border-color: var(--yn-blue-400); color: var(--yn-blue-600); transform: translateY(-1px); background: var(--yn-blue-50); }
+.auth-btn-outline:disabled { opacity: .55; cursor: not-allowed; }
+
+/* ---------- 11. FOOTER CARD ---------- */
+.foot-text {
+    margin-top: 22px;
+    text-align: center;
+    font-size: 14px;
+    color: var(--yn-ink-500);
+}
+.foot-text a {
+    margin-left: 4px;
+    font-weight: 700;
+    color: var(--yn-navy-700);
+    text-decoration: none;
+    background: linear-gradient(currentColor, currentColor) 0 100% / 0 2px no-repeat;
+    transition: background-size .3s var(--yn-ease), color .2s;
+}
+.foot-text a:hover { color: var(--yn-brand-1); background-size: 100% 2px; }
+
+.security-text {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    margin-top: 14px;
-    padding: 0 18px;
-    color: #ffffff;
-    background: linear-gradient(135deg, #2563eb, #0ea5e9);
-    border: 0;
-    border-radius: 12px;
-    font-size: 15px;
-    font-weight: 600;
-    box-shadow: 0 10px 25px rgba(37, 99, 235, 0.25);
-    transition: all 0.25s ease;
-}
-
-.btn-register:hover {
-    color: #ffffff;
-    transform: translateY(-2px);
-    box-shadow: 0 14px 30px rgba(37, 99, 235, 0.35);
-}
-
-.btn-register:active {
-    transform: translateY(0);
-}
-
-.register-footer {
-    margin-top: 25px;
-    color: #6b7280;
-    font-size: 14px;
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px dashed var(--yn-line);
+    font-size: 12.5px;
+    color: var(--yn-ink-500);
     text-align: center;
 }
+.security-text i { color: var(--yn-green-600); font-size: 15px; }
 
-.register-footer a {
-    margin-left: 3px;
-    color: #2563eb;
+/* ---------- 12. OVERLAY LOADING (submit / kirim OTP) ---------- */
+.auth-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: rgba(226, 236, 249, .6);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: ynFadeIn .3s ease both;
+}
+.overlay-box {
+    width: min(380px, 100%);
+    padding: 30px 28px 26px;
+    text-align: center;
+    border-radius: 24px;
+    background: #fff;
+    box-shadow: var(--yn-shadow-card);
+    animation: ynRise .45s var(--yn-ease) both;
+}
+.overlay-loader {
+    position: relative;
+    width: 76px;
+    height: 76px;
+    margin: 0 auto 18px;
+}
+.overlay-loader span {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 3px solid transparent;
+}
+.overlay-loader span:nth-child(1) { border-top-color: var(--yn-brand-1); animation: ynSpin 1s linear infinite; }
+.overlay-loader span:nth-child(2) { inset: 10px; border-top-color: var(--yn-brand-soft); animation: ynSpin 1.4s linear infinite reverse; }
+.overlay-loader i {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: 24px;
+    color: var(--yn-navy-700);
+    animation: ynBlink 1.4s ease-in-out infinite;
+}
+@keyframes ynBlink { 50% { opacity: .35; } }
+
+.overlay-title { margin: 0 0 4px; font-size: 17px; font-weight: 700; color: var(--yn-ink-900); }
+.overlay-text  { margin: 0 0 18px; font-size: 13.5px; color: var(--yn-ink-500); min-height: 21px; }
+.overlay-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: left;
+}
+.overlay-steps li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    font-size: 13.5px;
+    color: var(--yn-ink-400);
+    border-radius: 12px;
+    background: #f8fafc;
+    transition: color .3s, background .3s;
+}
+.overlay-steps li::before {
+    content: "";
+    flex: 0 0 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--yn-line);
+    transition: all .3s;
+}
+.overlay-steps li.active { color: var(--yn-navy-800); background: var(--yn-blue-50); font-weight: 600; }
+.overlay-steps li.active::before { border-color: var(--yn-blue-500); border-top-color: transparent; animation: ynSpin .8s linear infinite; }
+.overlay-steps li.done { color: var(--yn-green-600); }
+.overlay-steps li.done::before {
+    border: 0;
+    background: var(--yn-green-600) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='white'%3E%3Cpath d='M12.7 4.7a1 1 0 0 1 0 1.4l-5 5a1 1 0 0 1-1.4 0l-2.5-2.5a1 1 0 1 1 1.4-1.4L7 9l4.3-4.3a1 1 0 0 1 1.4 0z'/%3E%3C/svg%3E") center / 12px no-repeat;
+}
+
+/* ---------- 13. KOMPONEN OTP (untuk verifikasi_otp.php) ---------- */
+.otp-inputs {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin: 6px 0 4px;
+}
+.otp-inputs input {
+    width: 52px;
+    height: 60px;
+    padding: 0;
+    text-align: center;
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--yn-navy-800);
+    background: var(--yn-field);
+    border: 1.5px solid var(--yn-line);
+    border-radius: 14px;
+    outline: none;
+    transition: border-color .2s, box-shadow .25s, transform .25s var(--yn-ease), background .2s;
+}
+.otp-inputs input:focus {
+    background: #fff;
+    border-color: var(--yn-blue-500);
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, .14);
+    transform: translateY(-2px);
+}
+.otp-inputs input.filled { border-color: var(--yn-blue-400); background: #fff; animation: ynPop .25s var(--yn-ease); }
+@keyframes ynPop { 50% { transform: scale(1.08); } }
+
+.otp-countdown {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px 8px 8px;
+    border-radius: 999px;
+    background: var(--yn-blue-50);
+    color: var(--yn-navy-800);
     font-weight: 600;
-    text-decoration: none;
+    font-size: 14px;
+}
+.otp-countdown svg { width: 40px; height: 40px; transform: rotate(-90deg); }
+.otp-countdown .ring-bg { fill: none; stroke: var(--yn-blue-100); stroke-width: 4; }
+.otp-countdown .ring-fg {
+    fill: none;
+    stroke: var(--yn-blue-500);
+    stroke-width: 4;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 1s linear, stroke .4s;
+}
+.otp-countdown .cd-time { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 800; }
+.otp-countdown.is-warning { background: #fffbeb; color: #92400e; }
+.otp-countdown.is-warning .ring-fg { stroke: var(--yn-amber-500); }
+.otp-countdown.is-warning .cd-time { animation: ynBlink 1s ease-in-out infinite; }
+.otp-countdown.is-expired { background: var(--yn-red-50); color: var(--yn-red-600); }
+.otp-countdown.is-expired .ring-fg { stroke: var(--yn-red-500); }
+
+/* ---------- 14. RESPONSIF ---------- */
+
+/* Laptop kecil */
+@media (max-width: 1180px) {
+    .auth-card { padding: 40px 40px 36px; }
+    .auth-info { padding: 42px 34px; }
 }
 
-.register-footer a:hover {
-    text-decoration: underline;
+/* Tablet: panel info menjadi header ringkas di atas form */
+@media (max-width: 991.98px) {
+    .auth-wrapper { padding: 80px 22px 32px; align-items: flex-start; }
+    .auth-container {
+        max-width: 720px;
+        grid-template-columns: 1fr;
+    }
+    .auth-info { padding: 30px 32px; }
+    .info-content {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        align-items: center;
+        gap: 6px 22px;
+    }
+    .wifi-icon { grid-row: span 2; padding: 10px 14px; }
+    .wifi-icon img { width: 130px; max-height: 50px; }
+    .auth-info h1 { margin: 0; font-size: 26px; }
+    .auth-info h1 br { display: none; }
+    .auth-info .lead { font-size: 14px; max-width: none; }
+    .flow-steps,
+    .info-badges { display: none; }
+    .auth-card { padding: 34px 32px 32px; }
 }
 
-@media (max-width: 800px) {
-    .register-card {
-        max-width: 520px;
-        min-height: auto;
-        max-height: none;
-        padding: 40px 30px;
-    }
+/* HP */
+@media (max-width: 640px) {
+    body { font-size: 14.5px; }
+    .back-button { top: 12px; left: 12px; padding: 8px 14px 8px 11px; font-size: 13px; }
+    .auth-wrapper { padding: 64px 12px 20px; }
+    .auth-container { border-radius: 22px; }
+    .auth-info { padding: 24px 22px; }
+    .info-content { grid-template-columns: 1fr; justify-items: start; gap: 12px; }
+    .wifi-icon { grid-row: auto; }
+    .wifi-icon img { width: 116px; max-height: 44px; }
+    .auth-info h1 { font-size: 23px; }
+    .auth-info .lead { font-size: 13.5px; }
 
-    .register-card::before,
-    .register-card::after,
-    .register-logo {
-        display: none;
-    }
+    .auth-card { padding: 24px 20px 26px; }
+    .stepper { padding: 12px; gap: 6px; margin-bottom: 22px; }
+    .stepper .st { flex-direction: column; gap: 5px; font-size: 11px; text-align: center; }
+    .stepper .st i { width: 30px; height: 30px; }
+    .stepper .bar { align-self: flex-start; margin-top: 13px; }
 
-    .row > [class*="col-"] {
-        width: 100%;
-        padding-right: 0;
-        padding-left: 0;
-    }
+    .auth-header h2 { font-size: 23px; }
+    .auth-header p { font-size: 13.5px; }
 
-    .row {
-        margin-right: 0;
-        margin-left: 0;
-    }
+    .form-grid { grid-template-columns: 1fr; gap: 16px; }
+    .form-control { height: 52px; font-size: 16px; } /* 16px mencegah auto-zoom iOS */
+    textarea.form-control { font-size: 16px; }
+
+    .auth-btn { height: 54px; margin-top: 24px; font-size: 15px; }
+    .otp-inputs { gap: 7px; }
+    .otp-inputs input { width: 44px; height: 54px; font-size: 21px; }
 }
 
-@media (max-width: 400px) {
-    .register-wrapper {
-        padding: 15px;
-    }
+@media (max-width: 360px) {
+    .auth-card { padding: 22px 16px 24px; }
+    .stepper .st span { font-size: 10.5px; }
+    .otp-inputs input { width: 38px; height: 50px; }
+}
 
-    .register-card {
-        padding: 35px 22px;
+/* Layar pendek di desktop: biarkan halaman bisa di-scroll */
+@media (min-width: 992px) and (max-height: 760px) {
+    .auth-wrapper { align-items: flex-start; }
+}
+
+/* ---------- 15. AKSESIBILITAS: kurangi gerakan ---------- */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+        scroll-behavior: auto !important;
     }
 }
