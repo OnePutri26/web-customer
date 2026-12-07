@@ -3,13 +3,15 @@
 |--------------------------------------------------------------------------
 | YESNET - Cek sistem Register / OTP / Lupa Password
 |--------------------------------------------------------------------------
-| Buka:  https://domain-anda/cek_sistem.php?kunci=yesnet-cek
-| HAPUS FILE INI setelah selesai dipakai (berisi info teknis server).
+| 1. WAJIB ganti CEK_KUNCI di bawah dengan kata rahasia Anda sendiri.
+| 2. Buka:  https://domain-anda/cek_sistem.php?kunci=KATA_RAHASIA_ANDA
+| 3. HAPUS FILE INI setelah selesai dipakai (berisi info teknis server).
 */
 
-const CEK_KUNCI = 'yesnet-cek';   // ganti jika perlu
+const CEK_KUNCI = 'GANTI-DENGAN-KATA-RAHASIA';   // minimal 12 karakter, jangan 'yesnet-cek'
 
-if (($_GET['kunci'] ?? '') !== CEK_KUNCI) {
+if (strlen(CEK_KUNCI) < 12 || CEK_KUNCI === 'GANTI-DENGAN-KATA-RAHASIA'
+    || !hash_equals(CEK_KUNCI, (string) ($_GET['kunci'] ?? ''))) {
     http_response_code(404);
     exit('Not Found');
 }
@@ -132,13 +134,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && function_exists('otp_send')) {
     $kode = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
     $cfgNow = otp_config();
-    $lewat = !empty($cfgNow['smtp']['host'])
-        ? 'SMTP ' . $cfgNow['smtp']['host'] . ':' . (int) $cfgNow['smtp']['port'] . ' (' . ($cfgNow['smtp']['encryption'] ?? '') . ')'
-        : 'mail() bawaan hosting (TIDAK disarankan: sering masuk Spam / ditolak Gmail - isi SMTP)';
+    if (otp_smtp_ready()) {
+        $lewat = 'SMTP ' . $cfgNow['smtp']['host'] . ':' . (int) $cfgNow['smtp']['port'] . ' (' . ($cfgNow['smtp']['encryption'] ?? '') . ') sebagai ' . $cfgNow['smtp']['username'];
+    } elseif (!empty($cfgNow['use_php_mail'])) {
+        $lewat = 'mail() bawaan hosting (TIDAK disarankan: sering masuk Spam / ditolak Gmail - isi SMTP)';
+    } else {
+        $lewat = 'BELUM ADA: isi gmail_alamat & gmail_app_pass di config/otp_config.php';
+    }
 
     $tesEmail = trim((string) ($_POST['tes_email'] ?? ''));
     if ($tesEmail !== '') {
-        $tes[] = ['Email dikirim lewat', !empty($cfgNow['smtp']['host']), $lewat];
+        $tes[] = ['Email dikirim lewat', otp_smtp_ready(), $lewat];
         if (!filter_var($tesEmail, FILTER_VALIDATE_EMAIL)) {
             $tes[] = ['Email ' . $tesEmail, false, 'Format email tidak valid.'];
         } else {
@@ -160,17 +166,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && function_exists('otp_send')) {
     /* Tes alur lupa password untuk data customer sungguhan */
     $tesAkun = trim((string) ($_POST['tes_akun'] ?? ''));
     if ($tesAkun !== '' && $conn instanceof mysqli) {
+        $u = null;
         $phones = yn_phone_variants($tesAkun) ?: ['-', '-', '-'];
-        $stmt = $conn->prepare('SELECT id, username, nama, email, telephone, status FROM users WHERE email = ? OR username = ? OR telephone IN (?, ?, ?) ORDER BY id ASC LIMIT 1');
-        $em = strtolower($tesAkun);
-        $stmt->bind_param('sssss', $em, $tesAkun, $phones[0], $phones[1], $phones[2]);
-        $stmt->execute();
-        $u = $stmt->get_result()->fetch_assoc();
-        $stmt->close();
+        try {
+            /* bind_result agar tetap jalan di hosting tanpa mysqlnd */
+            $stmt = $conn->prepare('SELECT id, username, nama, email, telephone, status FROM users WHERE email = ? OR username = ? OR telephone IN (?, ?, ?) ORDER BY id ASC LIMIT 1');
+            $em = strtolower($tesAkun);
+            $stmt->bind_param('sssss', $em, $tesAkun, $phones[0], $phones[1], $phones[2]);
+            $stmt->execute();
+            $stmt->bind_result($uId, $uUsername, $uNama, $uEmail, $uTelp, $uStatus);
+            if ($stmt->fetch()) {
+                $u = ['id' => $uId, 'username' => $uUsername, 'nama' => $uNama, 'email' => $uEmail, 'telephone' => $uTelp, 'status' => $uStatus];
+            }
+            $stmt->close();
+        } catch (Throwable $e) {
+            $tes[] = ['Query tabel users', false, $e->getMessage()];
+        }
 
+        /* Kanal dipilih dengan aturan yang SAMA seperti lupa_password.php (resetAutoChannel) */
+        $chNow = otp_channels();
         $isEmail = (bool) filter_var($tesAkun, FILTER_VALIDATE_EMAIL);
         $isPhone = yn_normalize_phone($tesAkun) !== '';
-        $kanal = $isEmail ? 'email' : ($isPhone ? 'whatsapp' : 'email');
+        if ($isEmail) {
+            $kanal = 'email';
+        } elseif ($isPhone) {
+            $kanal = !empty($chNow['whatsapp']) ? 'whatsapp' : (!empty($chNow['sms']) ? 'sms' : 'whatsapp');
+        } else {
+            $kanal = 'email';
+            foreach (['email', 'whatsapp', 'sms'] as $c) {
+                if (!empty($chNow[$c])) { $kanal = $c; break; }
+            }
+        }
         $tes[] = ['1. Jenis data diketik', true, ($isEmail ? 'Email' : ($isPhone ? 'Nomor telepon' : 'Username')) . ' -> dikirim via ' . otp_channel_label($kanal)];
 
         if (!$u) {
@@ -181,7 +207,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && function_exists('otp_send')) {
             $tes[] = ['3. Status akun', $aktif, $aktif ? 'Aktif' : 'TIDAK AKTIF (status = ' . $u['status'] . '). OTP reset hanya dikirim ke akun aktif. Jika akun baru daftar, selesaikan verifikasi OTP pendaftaran atau ubah status menjadi 1.'];
             $tujuan = $kanal === 'email' ? trim((string) $u['email']) : yn_normalize_phone((string) $u['telephone']);
             $valid = $kanal === 'email' ? (bool) filter_var($tujuan, FILTER_VALIDATE_EMAIL) : $tujuan !== '';
-            $tes[] = ['4. Tujuan pengiriman', $valid, $valid ? $tujuan : 'Data ' . otp_channel_label($kanal) . ' pada akun kosong / tidak valid: "' . ($kanal === 'email' ? $u['email'] : $u['telephone']) . '"'];
+            $tes[] = ['4. Tujuan pengiriman', $valid, $valid ? ($kanal === 'email' ? yn_mask_email($tujuan) : yn_mask_phone($tujuan)) :'Data ' . otp_channel_label($kanal) . ' pada akun kosong / tidak valid: "' . ($kanal === 'email' ? $u['email'] : $u['telephone']) . '"'];
             $kanalAktif = !empty(otp_channels()[$kanal]);
             $tes[] = ['5. Kanal ' . otp_channel_label($kanal), $kanalAktif, $kanalAktif ? 'Aktif' : 'BELUM AKTIF - isi konfigurasinya di config/otp_config.php'];
             if ($aktif && $valid && $kanalAktif) {
@@ -216,7 +242,6 @@ foreach ($kandidat as $lf) {
     }
 }
 ?>
-    
 <!DOCTYPE html>
 <html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cek Sistem YESNET</title>
 <style>
@@ -247,7 +272,7 @@ pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;font-size:1
 <h1 style="margin-top:22px;font-size:16px">Tes Alur Lupa Password</h1>
 <p>Masukkan email / nomor / username customer yang dipakai di halaman Lupa Password. Sistem menelusuri langkah demi langkah kenapa OTP terkirim atau tidak.</p>
 <form method="POST" style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end">
-  <label style="font-size:12px;font-weight:700">Email / No. telepon / Username customer<br><input name="tes_akun" placeholder="contoh: onep53475@gmail.com" style="width:100%;padding:10px;border:1px solid #dbe3ee;border-radius:9px;margin-top:4px"></label>
+  <label style="font-size:12px;font-weight:700">Email / No. telepon / Username customer<br><input name="tes_akun" placeholder="contoh: nama@email.com atau 0812..." style="width:100%;padding:10px;border:1px solid #dbe3ee;border-radius:9px;margin-top:4px"></label>
   <button style="padding:11px 18px;border:0;border-radius:9px;background:#16a34a;color:#fff;font-weight:700;cursor:pointer">Telusuri</button>
 </form>
 <?php if ($tes): ?>
