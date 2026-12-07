@@ -16,7 +16,10 @@ if (session_status() === PHP_SESSION_NONE) {
 date_default_timezone_set('Asia/Jakarta');
 require_once __DIR__ . '/../config/auth.php';
 require_once __DIR__ . '/../config/database.php';
-require_once __DIR__ . '/../inc/complaint_schema.php';
+/* Opsional: pembuat tabel otomatis. Halaman tetap jalan walau file ini belum di-upload. */
+if (is_file(__DIR__ . '/../inc/complaint_schema.php')) {
+    require_once __DIR__ . '/../inc/complaint_schema.php';
+}
 requireRole('customer');
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
@@ -190,7 +193,13 @@ if (!$complaintId || $complaintId < 1) {
     exit;
 }
 
-yesnetComplaintEnsureSchema($conn);
+if (function_exists('yesnetComplaintEnsureSchema')) {
+    try {
+        yesnetComplaintEnsureSchema($conn);
+    } catch (Throwable $e) {
+        error_log('Complaint YESNET schema check: ' . $e->getMessage());
+    }
+}
 
 /* Pelanggan */
 $customerRows = cdQuery($conn, 'SELECT * FROM customers WHERE user_id = ? LIMIT 1', 'i', [$userId]);

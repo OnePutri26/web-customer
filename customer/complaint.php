@@ -7,7 +7,10 @@ require_once "../config/auth.php";
 requireLogin();
 
 require_once "../config/database.php";
-require_once __DIR__ . '/../inc/complaint_schema.php';
+/* Opsional: pembuat tabel otomatis. Halaman tetap jalan walau file ini belum di-upload. */
+if (is_file(__DIR__ . '/../inc/complaint_schema.php')) {
+    require_once __DIR__ . '/../inc/complaint_schema.php';
+}
 
 requireRole('customer');
 
@@ -418,7 +421,13 @@ $page = is_string($pageInput) && ctype_digit($pageInput)
 $hasStatusColumn = false;
 
 // Buat tabel laporan otomatis jika belum ada (data lama tidak diubah).
-yesnetComplaintEnsureSchema($conn);
+if (function_exists('yesnetComplaintEnsureSchema')) {
+    try {
+        yesnetComplaintEnsureSchema($conn);
+    } catch (Throwable $e) {
+        error_log('Complaint YESNET schema check: ' . $e->getMessage());
+    }
+}
 
 if (
     tableExists($conn, 'complaint') &&
