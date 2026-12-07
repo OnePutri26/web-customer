@@ -8,6 +8,7 @@ requireLogin();
 
 require_once "../config/database.php";
 require_once __DIR__ . '/../inc/complaint.php';
+require_once __DIR__ . '/../inc/complaint_schema.php';
 
 requireRole('customer');
 
@@ -350,6 +351,9 @@ $canCreate = in_array($statusLangganan, ['active', 'suspended', 'pending'], true
 |--------------------------------------------------------------------------
 */
 
+// Buat tabel laporan otomatis jika belum ada (data lama tidak diubah).
+yesnetComplaintEnsureSchema($conn);
+
 $complaintReady = tableExists($conn, 'complaint');
 
 foreach (
@@ -403,8 +407,8 @@ if ($isPost) {
 
     } elseif (!$complaintSubmissionReady) {
 
-        error_log('Complaint Create YESNET: tabel complaint, history, atau attachment belum sesuai; jalankan migrasi_complaint.sql.');
-        $errors[] = 'Sistem laporan belum siap digunakan. Silakan hubungi Customer Care.';
+        error_log('Complaint Create YESNET: tabel complaint, history, atau attachment belum sesuai; jalankan database/migrasi_complaint.sql.');
+        $errors[] = 'Sistem laporan sedang disiapkan. Silakan coba beberapa saat lagi.';
 
     } else {
 
@@ -574,10 +578,10 @@ if ($isPost) {
             if ($savedCode !== null) {
                 $_SESSION['complaint_flash'] = [
                     'type'    => 'success',
-                    'message' => 'Laporan ' . $savedCode . ' berhasil dikirim. Tim kami akan segera menanganinya.',
+                    'message' => 'Laporan ' . $savedCode . ' berhasil dikirim. Pantau perkembangannya di halaman ini.',
                 ];
 
-                header("Location: complaint.php");
+                header('Location: complaint_detail.php?id=' . (int) $complaintId);
                 exit;
             }
         }
@@ -737,14 +741,14 @@ foreach ($priorities as $priorityKey => $priorityInfo) {
                     <span class="menu-text">Internet Saya</span>
                 </a>
 
+                <a href="packages.php" class="menu-item">
+                    <span class="menu-icon"><i class="bi bi-box-seam-fill"></i></span>
+                    <span class="menu-text">Paket Internet</span>
+                </a>
+
                 <a href="billing.php" class="menu-item">
                     <span class="menu-icon"><i class="bi bi-receipt-cutoff"></i></span>
                     <span class="menu-text">Tagihan Saya</span>
-                </a>
-
-                <a href="billing.php#riwayat-pembayaran" class="menu-item">
-                    <span class="menu-icon"><i class="bi bi-clock-history"></i></span>
-                    <span class="menu-text">Riwayat Pembayaran</span>
                 </a>
 
                 <a href="speedtest.php" class="menu-item">
@@ -763,11 +767,6 @@ foreach ($priorities as $priorityKey => $priorityInfo) {
                 <a href="network_status.php" class="menu-item">
                     <span class="menu-icon"><i class="bi bi-globe2"></i></span>
                     <span class="menu-text">Status Jaringan</span>
-                </a>
-
-                <a href="upgrade.php" class="menu-item">
-                    <span class="menu-icon"><i class="bi bi-arrow-up-circle-fill"></i></span>
-                    <span class="menu-text">Upgrade Paket</span>
                 </a>
 
                 <a href="chat.php" class="menu-item">
@@ -981,13 +980,18 @@ foreach ($priorities as $priorityKey => $priorityInfo) {
                             <div class="cp-empty-icon"><i class="bi bi-lock"></i></div>
                             <h4>Laporan belum tersedia untuk akun ini</h4>
                             <p>
-                                Laporan gangguan dapat dibuat oleh pelanggan yang layanan internetnya
-                                aktif atau sedang dalam proses pemasangan. Jika ada kendala lain,
-                                hubungi Customer Care.
+                                Laporan gangguan dapat dibuat setelah layanan internet kamu
+                                aktif atau sedang dalam proses pemasangan.
                             </p>
-                            <a href="chat.php" class="cp-create">
-                                <i class="bi bi-headset"></i>
-                                Hubungi Customer Care
+                            <?php if ($statusLangganan === 'belum_berlangganan'): ?>
+                                <a href="../paket.php?mode=direct" class="cp-create">
+                                    <i class="bi bi-box-seam-fill"></i>
+                                    Pilih Paket Internet
+                                </a>
+                            <?php endif; ?>
+                            <a href="complaint.php" class="cp-link">
+                                <i class="bi bi-clock-history"></i>
+                                Lihat riwayat laporan
                             </a>
                         </div>
 
@@ -995,14 +999,18 @@ foreach ($priorities as $priorityKey => $priorityInfo) {
 
                         <div class="cp-empty cp-empty-compact">
                             <div class="cp-empty-icon"><i class="bi bi-plug"></i></div>
-                            <h4>Sistem laporan belum siap</h4>
+                            <h4>Sistem laporan sedang disiapkan</h4>
                             <p>
-                                Fitur ini belum terhubung. Silakan hubungi Customer Care
-                                untuk melaporkan gangguan.
+                                Formulir laporan belum dapat dipakai saat ini. Muat ulang halaman
+                                beberapa saat lagi. Untuk gangguan mendesak, gunakan live chat
+                                Technical Support.
                             </p>
-                            <a href="chat.php" class="cp-create">
-                                <i class="bi bi-headset"></i>
-                                Hubungi Customer Care
+                            <a href="complaint_create.php" class="cp-create">
+                                <i class="bi bi-arrow-clockwise"></i>
+                                Muat Ulang
+                            </a>
+                            <a href="chat.php?topic=complaint" class="cp-link">
+                                Chat Technical Support <i class="bi bi-arrow-right"></i>
                             </a>
                         </div>
 

@@ -106,6 +106,48 @@ function wilayahUntukUrl($wilayah): string
 }
 
 /* =========================================================
+   SERI PAKET YANG DITAMPILKAN (urut dari yang terkecil)
+   Paket dengan nama lain di database TIDAK ditampilkan.
+========================================================= */
+
+const PAKET_SERI = [
+    'yesfun'    => ['nama' => 'YES Fun',    'tagline' => 'Pas untuk browsing, chat & media sosial',      'perangkat' => '1–3 perangkat',  'icon' => 'bi-emoji-smile'],
+    'yesplus'   => ['nama' => 'YES Plus',   'tagline' => 'Streaming HD lancar untuk keluarga kecil',     'perangkat' => '3–5 perangkat',  'icon' => 'bi-play-circle'],
+    'yesmax'    => ['nama' => 'YES Max',    'tagline' => 'Streaming 4K, kerja & sekolah dari rumah',     'perangkat' => '5–8 perangkat',  'icon' => 'bi-tv'],
+    'yespower'  => ['nama' => 'YES Power',  'tagline' => 'Gaming online & keluarga besar tanpa rebutan', 'perangkat' => '8–12 perangkat', 'icon' => 'bi-controller'],
+    'yesgalaxy' => ['nama' => 'YES Galaxy', 'tagline' => 'Kecepatan maksimal untuk kebutuhan berat',     'perangkat' => '12+ perangkat',  'icon' => 'bi-rocket-takeoff'],
+];
+
+/* Paket yang diberi label "Paling Populer" */
+const PAKET_POPULER = 'yesplus';
+
+function kunciPaket($nama): string
+{
+    return strtolower(preg_replace('/[^a-z0-9]/i', '', (string)$nama));
+}
+
+function infoPaket($nama): array
+{
+    $key = kunciPaket($nama);
+    $info = PAKET_SERI[$key] ?? [
+        'nama' => ucwords((string)$nama),
+        'tagline' => 'Paket internet YESNET',
+        'perangkat' => '',
+        'icon' => 'bi-wifi',
+    ];
+    $info['populer'] = $key === PAKET_POPULER;
+    return $info;
+}
+
+function formatKecepatan(int $mbps): array
+{
+    if ($mbps >= 1000 && $mbps % 1000 === 0) {
+        return [number_format($mbps / 1000, 0, ',', '.'), 'Gbps'];
+    }
+    return [number_format($mbps, 0, ',', '.'), 'Mbps'];
+}
+
+/* =========================================================
    PILIH WILAYAH
 ========================================================= */
 
@@ -164,6 +206,9 @@ try {
 
     $placeholders = implode(',', array_fill(0, count($wilayahAlias), '?'));
 
+    $namaSeri = array_keys(PAKET_SERI);
+    $namaPlaceholders = implode(',', array_fill(0, count($namaSeri), '?'));
+
     $sql = "
         SELECT
             id,
@@ -175,13 +220,18 @@ try {
             created_at
         FROM paket_wifi
         WHERE UPPER(TRIM(COALESCE(wilayah, ''))) IN ($placeholders)
-        ORDER BY harga ASC, speed_mbps ASC, id ASC
+          AND LOWER(REPLACE(TRIM(COALESCE(nama_paket, '')), ' ', '')) IN ($namaPlaceholders)
+        ORDER BY
+            FIELD(LOWER(REPLACE(TRIM(COALESCE(nama_paket, '')), ' ', '')), $namaPlaceholders),
+            harga ASC,
+            id ASC
     ";
 
     $stmt = $conn->prepare($sql);
 
-    $types = str_repeat('s', count($wilayahAlias));
-    $stmt->bind_param($types, ...$wilayahAlias);
+    $params = array_merge($wilayahAlias, $namaSeri, $namaSeri);
+    $types = str_repeat('s', count($params));
+    $stmt->bind_param($types, ...$params);
 
     $stmt->execute();
 
@@ -755,6 +805,229 @@ $totalPackages = count($packages);
         }
 
         /* =====================================================
+           KARTU PAKET SERI YES (menimpa gaya lama di atas)
+        ===================================================== */
+
+        .package-grid {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 24px;
+        }
+
+        .package-card {
+            flex: 0 1 calc((100% - 48px) / 3);
+            min-width: 0;
+            min-height: 0;
+            padding: 28px 26px 26px;
+            border-radius: 24px;
+            animation: cardIn .55s cubic-bezier(.2,.8,.2,1) both;
+        }
+
+        .package-card:nth-child(2) { animation-delay: .06s; }
+        .package-card:nth-child(3) { animation-delay: .12s; }
+        .package-card:nth-child(4) { animation-delay: .18s; }
+        .package-card:nth-child(5) { animation-delay: .24s; }
+
+        @keyframes cardIn {
+            from { opacity: 0; transform: translateY(18px); }
+            to   { opacity: 1; transform: none; }
+        }
+
+        .card-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 18px;
+        }
+
+        .card-top .package-icon {
+            margin-bottom: 0;
+            width: 52px;
+            height: 52px;
+            border-radius: 15px;
+            font-size: 23px;
+            background: linear-gradient(145deg, #dbeafe, #eff6ff);
+        }
+
+        .package-region {
+            padding: 6px 11px;
+            border-radius: 999px;
+            background: #f1f5f9;
+        }
+
+        .package-card h3 {
+            margin: 0 0 6px;
+            font-size: 24px;
+            font-weight: 900;
+            letter-spacing: -.5px;
+        }
+
+        .tagline {
+            min-height: 44px;
+            color: #64748b;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+
+        .speed {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+            margin: 18px 0 16px;
+        }
+
+        .speed strong {
+            font-size: 52px;
+            font-weight: 900;
+            color: #0f172a;
+        }
+
+        .speed span {
+            font-weight: 800;
+            color: #2563eb;
+            font-size: 16px;
+        }
+
+        .features {
+            list-style: none;
+            display: grid;
+            gap: 9px;
+            margin-bottom: 6px;
+        }
+
+        .features li {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            color: #334155;
+            font-size: 13.5px;
+        }
+
+        .features i {
+            flex: none;
+            width: 22px;
+            height: 22px;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            background: #eff6ff;
+            color: #2563eb;
+            font-size: 11px;
+        }
+
+        .price {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            margin-top: 18px;
+        }
+
+        .price small {
+            margin-bottom: 0;
+            font-size: 12px;
+        }
+
+        .price strong {
+            font-size: 27px;
+            font-weight: 900;
+            letter-spacing: -.5px;
+        }
+
+        .choose-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            background: #eff6ff;
+            color: #1d4ed8;
+            border: 1.5px solid #bfdbfe;
+        }
+
+        .choose-btn:hover {
+            background: #2563eb;
+            border-color: #2563eb;
+            color: #fff;
+        }
+
+        .choose-btn i {
+            transition: transform .2s;
+        }
+
+        .choose-btn:hover i {
+            transform: translateX(4px);
+        }
+
+        /* --- Kartu populer --- */
+
+        .package-card.is-popular {
+            border: 2px solid #2563eb;
+            box-shadow: 0 22px 55px rgba(37, 99, 235, .18);
+        }
+
+        .package-card.is-popular .choose-btn {
+            background: linear-gradient(110deg, #123f78, #2563eb);
+            border-color: transparent;
+            color: #fff;
+            box-shadow: 0 10px 22px rgba(37, 99, 235, .28);
+        }
+
+        .package-card.is-popular .package-icon {
+            background: linear-gradient(145deg, #2563eb, #1d4ed8);
+            color: #fff;
+        }
+
+        .popular-ribbon {
+            position: absolute;
+            top: -14px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 14px;
+            border-radius: 999px;
+            background: linear-gradient(110deg, #123f78, #2563eb 70%, #a51e4d);
+            color: #fff;
+            font-size: 11.5px;
+            font-weight: 800;
+            letter-spacing: .3px;
+            white-space: nowrap;
+            box-shadow: 0 8px 18px rgba(37, 99, 235, .3);
+        }
+
+        .package-grid {
+            padding-top: 14px;
+        }
+
+        @media (min-width: 1100px) {
+            .package-grid.count-4 .package-card {
+                flex-basis: calc((100% - 72px) / 4);
+                padding: 26px 22px 22px;
+            }
+            .package-grid.count-4 .speed strong {
+                font-size: 46px;
+            }
+        }
+
+        @media (max-width: 900px) {
+            .package-card {
+                flex-basis: calc((100% - 24px) / 2);
+            }
+        }
+
+        @media (max-width: 650px) {
+            .package-card {
+                flex-basis: 100%;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .package-card { animation: none; }
+        }
+
+        /* =====================================================
            EMPTY STATE
         ===================================================== */
 
@@ -1063,7 +1336,7 @@ $totalPackages = count($packages);
                 </h2>
 
                 <p>
-                    Pilih paket internet yang sesuai dengan kebutuhan Anda.
+                    Mulai dari YES Fun hingga paket tercepat. Pilih yang sesuai kebutuhan Anda.
                 </p>
             </div>
 
@@ -1074,7 +1347,7 @@ $totalPackages = count($packages);
 
         </div>
 
-        <div class="package-grid">
+        <div class="package-grid count-<?= (int)$totalPackages ?>">
 
             <?php foreach ($packages as $package): ?>
 
@@ -1109,69 +1382,66 @@ $totalPackages = count($packages);
                     );
                 ?>
 
-                <article class="package-card">
+                <?php
+                    $info = infoPaket($packageName);
+                    [$speedNum, $speedUnit] = formatKecepatan($speed);
+                ?>
 
-                    <div class="package-icon">
-                        <i class="bi bi-wifi"></i>
+                <article class="package-card<?= $info['populer'] ? ' is-popular' : '' ?>">
+
+                    <?php if ($info['populer']): ?>
+                        <div class="popular-ribbon">
+                            <i class="bi bi-star-fill"></i> Paling Populer
+                        </div>
+                    <?php endif; ?>
+
+                    <div class="card-top">
+                        <div class="package-icon">
+                            <i class="bi <?= e($info['icon']) ?>"></i>
+                        </div>
+
+                        <span class="package-region">
+                            <i class="bi bi-geo-alt"></i>
+                            <?= e($wilayahLabelPaket) ?>
+                        </span>
                     </div>
 
-                    <span class="package-region">
-                        <i class="bi bi-geo-alt"></i>
-                        <?= e($wilayahLabelPaket) ?>
-                    </span>
+                    <h3><?= e($info['nama']) ?></h3>
 
-                    <h3>
-                        <?= e($packageName) ?>
-                    </h3>
-
-                    <span class="status-badge <?= e($statusInfo['class']) ?>">
-                        <?= e($statusInfo['label']) ?>
-                    </span>
+                    <p class="tagline"><?= e($info['tagline']) ?></p>
 
                     <div class="speed">
-                        <strong>
-                            <?= e(number_format($speed, 0, ',', '.')) ?>
-                        </strong>
-                        <span>Mbps</span>
+                        <strong><?= e($speedNum) ?></strong>
+                        <span><?= e($speedUnit) ?></span>
                     </div>
 
-                    <p class="description">
-                        Paket internet YESNET dengan kecepatan
-                        hingga <?= e(number_format($speed, 0, ',', '.')) ?> Mbps.
-                    </p>
+                    <ul class="features">
+                        <li><i class="bi bi-lightning-charge-fill"></i> Kecepatan hingga <?= e($speedNum . ' ' . $speedUnit) ?></li>
+                        <?php if ($info['perangkat'] !== ''): ?>
+                            <li><i class="bi bi-phone-fill"></i> Ideal untuk <?= e($info['perangkat']) ?></li>
+                        <?php endif; ?>
+                        <li><i class="bi bi-wifi"></i> Internet fiber YESNET</li>
+                    </ul>
 
                     <div class="price">
-
                         <small>Harga langganan</small>
-
-                        <strong>
-                            <?= e(rupiah($harga)) ?>
-                        </strong>
-
-                        <span>/bulan</span>
-
+                        <div>
+                            <strong><?= e(rupiah($harga)) ?></strong>
+                            <span>/bulan</span>
+                        </div>
                     </div>
 
                     <?php if ($bisaDipilih): ?>
 
-                        <a
-                            href="<?= e($pilihPaketUrl) ?>"
-                            class="choose-btn"
-                        >
-                            Pilih Paket Ini
+                        <a href="<?= e($pilihPaketUrl) ?>" class="choose-btn">
+                            Pilih <?= e($info['nama']) ?>
                             <i class="bi bi-arrow-right"></i>
                         </a>
 
                     <?php else: ?>
 
-                        <span
-                            class="choose-btn disabled"
-                            aria-disabled="true"
-                        >
-                            <?= $packageId <= 0
-                                ? 'ID Paket Tidak Valid'
-                                : 'Paket Tidak Aktif'
-                            ?>
+                        <span class="choose-btn disabled" aria-disabled="true">
+                            <?= $packageId <= 0 ? 'ID Paket Tidak Valid' : 'Paket Tidak Aktif' ?>
                         </span>
 
                     <?php endif; ?>

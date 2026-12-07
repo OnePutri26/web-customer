@@ -7,6 +7,7 @@ require_once "../config/auth.php";
 requireLogin();
 
 require_once "../config/database.php";
+require_once __DIR__ . '/../inc/complaint_schema.php';
 
 requireRole('customer');
 
@@ -416,6 +417,9 @@ $page = is_string($pageInput) && ctype_digit($pageInput)
 
 $hasStatusColumn = false;
 
+// Buat tabel laporan otomatis jika belum ada (data lama tidak diubah).
+yesnetComplaintEnsureSchema($conn);
+
 if (
     tableExists($conn, 'complaint') &&
     columnExists($conn, 'complaint', 'id_customer')
@@ -541,6 +545,39 @@ foreach ($complaints as $index => $row) {
     $complaints[$index]['_priority'] = normalizePriority($row['priority'] ?? $row['prioritas'] ?? '');
 }
 
+/*
+| Update terakhir dari riwayat penanganan (complaint_histories),
+| ditampilkan di setiap kartu laporan.
+*/
+$lastUpdates = [];
+$complaintIds = array_values(array_filter(array_map(
+    static fn ($row) => (int) ($row['id'] ?? 0),
+    $complaints
+)));
+
+if ($complaintIds !== [] && tableExists($conn, 'complaint_histories')) {
+    try {
+        $placeholders = implode(',', array_fill(0, count($complaintIds), '?'));
+        $stmt = $conn->prepare("
+            SELECT complaint_id, description, created_at
+            FROM complaint_histories
+            WHERE complaint_id IN ({$placeholders})
+            ORDER BY created_at DESC, id DESC
+        ");
+        $stmt->bind_param(str_repeat('i', count($complaintIds)), ...$complaintIds);
+        $stmt->execute();
+        foreach (statementFetchAll($stmt) as $historyRow) {
+            $cid = (int) ($historyRow['complaint_id'] ?? 0);
+            if (!isset($lastUpdates[$cid])) {
+                $lastUpdates[$cid] = $historyRow;
+            }
+        }
+        $stmt->close();
+    } catch (Throwable $e) {
+        error_log('Complaint YESNET history preview failed: ' . $e->getMessage());
+    }
+}
+
 
 /*
 |--------------------------------------------------------------------------
@@ -638,6 +675,25 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
     <link rel="stylesheet" href="assets/css/portal-unified.css">
     <script defer src="assets/js/portal-ui.js"></script>
+
+    <style>
+        /* Update terakhir di kartu laporan */
+        .cp-last-update { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 10px; padding: 9px 12px; border-radius: 12px; background: rgba(37, 99, 235, .07); font-size: 12.5px; line-height: 1.5; }
+        .cp-last-update > i { color: #2563eb; margin-top: 1px; }
+        .cp-last-update strong { font-weight: 700; }
+        .cp-last-update em { font-style: normal; opacity: .65; }
+
+        /* Tombol detail: ikon + teks */
+        .cp-item .cp-detail { width: auto !important; min-width: 0; padding: 0 12px !important; gap: 4px; white-space: nowrap; border-radius: 999px !important; display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 700; text-decoration: none; }
+        @media (max-width: 575px) { .cp-detail-text { display: none; } .cp-item .cp-detail { padding: 0 !important; } }
+
+        /* Info akun yang belum bisa melapor */
+        .cp-locked { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+        .cp-locked-icon { flex: none; width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font-size: 21px; color: #2563eb; background: rgba(37, 99, 235, .12); }
+        .cp-locked-text { flex: 1 1 280px; min-width: 0; }
+        .cp-locked-text strong { display: block; font-size: 15px; }
+        .cp-locked-text span { display: block; font-size: 13px; opacity: .75; }
+    </style>
 
 </head>
 
@@ -884,10 +940,12 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                     <h2>Laporan Gangguan Saya</h2>
                 </div>
 
-                <a href="complaint_create.php" class="cp-create">
-                    <i class="bi bi-plus-lg"></i>
-                    Buat Laporan
-                </a>
+                <?php if ($canReport): ?>
+                    <a href="complaint_create.php" class="cp-create">
+                        <i class="bi bi-plus-lg"></i>
+                        Buat Laporan
+                    </a>
+                <?php endif; ?>
 
             </div>
 
@@ -974,6 +1032,28 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
                 </section>
 
+            <?php else: ?>
+
+                <section class="dashboard-card cp-locked" role="status">
+                    <div class="cp-locked-icon"><i class="bi bi-info-circle-fill"></i></div>
+                    <div class="cp-locked-text">
+                        <strong>
+                            <?= $statusLangganan === 'terminated'
+                                ? 'Layanan kamu sudah berakhir'
+                                : 'Kamu belum memiliki layanan internet aktif'; ?>
+                        </strong>
+                        <span>
+                            Laporan gangguan bisa dibuat setelah layanan internet terpasang.
+                            Riwayat laporan kamu sebelumnya tetap bisa dilihat di bawah.
+                        </span>
+                    </div>
+                    <?php if ($statusLangganan === 'belum_berlangganan'): ?>
+                        <a href="../paket.php?mode=direct" class="cp-create"><i class="bi bi-box-seam-fill"></i> Pilih Paket</a>
+                    <?php else: ?>
+                        <a href="chat.php" class="cp-link">Tanya Customer Care <i class="bi bi-arrow-right"></i></a>
+                    <?php endif; ?>
+                </section>
+
             <?php endif; ?>
 
 
@@ -1045,14 +1125,15 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
                     <div class="cp-empty">
                         <div class="cp-empty-icon"><i class="bi bi-plug"></i></div>
-                        <h4>Data laporan belum tersedia</h4>
+                        <h4>Riwayat laporan sedang disiapkan</h4>
                         <p>
-                            Sistem laporan gangguan belum terhubung. Silakan hubungi
-                            Customer Care jika kamu mengalami masalah internet.
+                            Data laporan belum dapat dibaca saat ini. Muat ulang halaman
+                            beberapa saat lagi. Jika gangguan internet mendesak,
+                            kamu bisa menghubungi Technical Support lewat live chat.
                         </p>
-                        <a href="chat.php" class="cp-create">
-                            <i class="bi bi-headset"></i>
-                            Hubungi Customer Care
+                        <a href="complaint.php" class="cp-create">
+                            <i class="bi bi-arrow-clockwise"></i>
+                            Muat Ulang
                         </a>
                     </div>
 
@@ -1062,13 +1143,15 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                         <div class="cp-empty-icon"><i class="bi bi-ticket-detailed"></i></div>
                         <h4>Belum ada laporan</h4>
                         <p>
-                            Kamu belum membuat laporan gangguan. Jika mengalami masalah internet
-                            apa pun, buat laporan baru dan tim kami akan menanganinya.
+                            Riwayat laporan gangguan kamu akan muncul di sini, lengkap dengan
+                            status dan setiap perkembangan penanganannya.
                         </p>
-                        <a href="complaint_create.php" class="cp-create">
-                            <i class="bi bi-plus-lg"></i>
-                            Buat Laporan
-                        </a>
+                        <?php if ($canReport): ?>
+                            <a href="complaint_create.php" class="cp-create">
+                                <i class="bi bi-plus-lg"></i>
+                                Buat Laporan
+                            </a>
+                        <?php endif; ?>
                     </div>
 
                 <?php elseif (empty($complaints)): ?>
@@ -1168,6 +1251,23 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                                         <p><?= e(truncateText($description)); ?></p>
                                     <?php endif; ?>
 
+                                    <?php if (isset($lastUpdates[$complaintId])): ?>
+                                        <?php
+                                        $lu = $lastUpdates[$complaintId];
+                                        $luTs = !empty($lu['created_at']) ? strtotime((string) $lu['created_at']) : false;
+                                        ?>
+                                        <div class="cp-last-update">
+                                            <i class="bi bi-clock-history"></i>
+                                            <span>
+                                                <strong>Update terakhir:</strong>
+                                                <?= e(truncateText((string) ($lu['description'] ?? ''), 110)); ?>
+                                                <?php if ($luTs !== false): ?>
+                                                    <em>· <?= e(date('d M Y, H:i', $luTs)); ?> WIB</em>
+                                                <?php endif; ?>
+                                            </span>
+                                        </div>
+                                    <?php endif; ?>
+
                                     <div class="cp-meta">
 
                                         <?php if ($categoryText !== ''): ?>
@@ -1198,6 +1298,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                                         title="Lihat detail laporan"
                                         aria-label="Lihat detail <?= e($subject); ?>"
                                     >
+                                        <span class="cp-detail-text">Lihat riwayat</span>
                                         <i class="bi bi-chevron-right"></i>
                                     </a>
                                 <?php endif; ?>

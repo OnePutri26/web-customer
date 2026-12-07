@@ -32,17 +32,61 @@ require_once __DIR__ . "/config/database.php";
 require_once __DIR__ . "/config/auth.php";
 
 /*
-| Library OTP bersifat OPSIONAL untuk halaman login:
-| jika file belum di-upload atau gagal dimuat, login tetap berjalan normal.
+| Verifikasi OTP TIDAK DIPAKAI lagi.
+| config/otp.php hanya dimuat (jika ada) untuk sidik jari sesi.
 */
-$otpReady = false;
 $otpLib = __DIR__ . "/config/otp.php";
 if (is_file($otpLib)) {
     try {
         require_once $otpLib;
-        $otpReady = function_exists('otp_registration_pending');
     } catch (Throwable $ex) {
         error_log('[LOGIN] Gagal memuat config/otp.php: ' . $ex->getMessage());
+    }
+}
+
+/*
+| Akun hasil pendaftaran yang dulu tertahan di verifikasi OTP
+| (status 0 + penanda 'register_pending') langsung diaktifkan saat login.
+| Akun yang dinonaktifkan admin TIDAK ikut diaktifkan.
+*/
+function loginAktifkanAkunBaru(mysqli $conn, int $userId): bool
+{
+    try {
+        $res = $conn->query("SHOW TABLES LIKE 'otp_verifikasi'");
+        if (!$res || $res->num_rows === 0) {
+            return false;
+        }
+
+        $stmt = $conn->prepare("SELECT COUNT(*) FROM otp_verifikasi WHERE user_id = ? AND tujuan = 'register_pending' AND used_at IS NULL");
+        $stmt->bind_param('i', $userId);
+        $stmt->execute();
+        $stmt->bind_result($jumlah);
+        $stmt->fetch();
+        $stmt->close();
+
+        if ((int)$jumlah === 0) {
+            return false;
+        }
+
+        $conn->begin_transaction();
+
+        $stmt = $conn->prepare("UPDATE users SET status = 1 WHERE id = ? LIMIT 1");
+        $stmt->bind_param('i', $userId);
+        $stmt->execute();
+        $stmt->close();
+
+        $stmt = $conn->prepare("UPDATE otp_verifikasi SET used_at = NOW() WHERE user_id = ? AND tujuan = 'register_pending' AND used_at IS NULL");
+        $stmt->bind_param('i', $userId);
+        $stmt->execute();
+        $stmt->close();
+
+        $conn->commit();
+        return true;
+
+    } catch (Throwable $ex) {
+        try { $conn->rollback(); } catch (Throwable $ignored) {}
+        error_log('[LOGIN] Aktivasi akun baru: ' . $ex->getMessage());
+        return false;
     }
 }
 
@@ -216,34 +260,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     '1'
                 ];
 
-                if (!in_array($userStatus, $activeStatuses, true)) {
+                $bolehMasuk = in_array($userStatus, $activeStatuses, true);
+
+                /* Akun baru yang dulu menunggu OTP -> langsung aktif */
+                if (!$bolehMasuk && loginAktifkanAkunBaru($conn, (int)$user['id'])) {
+                    $bolehMasuk = true;
+                    $user['status'] = 1;
+                }
+
+                if (!$bolehMasuk) {
 
                     $stmt->close();
 
-                    /* Akun baru yang belum verifikasi OTP -> lanjutkan verifikasi */
-                    $pendingOtp = false;
-                    if ($otpReady) {
-                        try {
-                            $pendingOtp = otp_registration_pending($conn, (int)$user['id']);
-                        } catch (Throwable $ex) {
-                            error_log('[LOGIN] Cek verifikasi OTP: ' . $ex->getMessage());
-                        }
-                    }
-
-                    if ($pendingOtp) {
-                        session_regenerate_id(true);
-                        unset($_SESSION['login_attempts'], $_SESSION['login_lock_until']);
-                        $_SESSION['otp_register'] = [
-                            'user_id' => (int)$user['id'],
-                            'paket_id' => (int)($_SESSION['flow']['paket_id'] ?? 0),
-                            'started' => time(),
-                        ];
-                        $_SESSION['flash_otp'] = 'Akun Anda belum diverifikasi. Pilih metode untuk menerima kode OTP.';
-                        header('Location: verifikasi_otp.php');
-                        exit;
-                    }
-
-                    $error = "Akun Anda sedang tidak aktif.";
+                    $error = "Akun Anda sedang tidak aktif. Silakan hubungi admin YESNET.";
 
                 } else {
 
@@ -1691,12 +1720,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     </div>
 
-                    <div class="forgot-row">
-                        <a href="lupa_password.php" class="text-link">
-                            Lupa / Ubah Password?
-                        </a>
-                    </div>
-
                 </div>
 
                 <!-- LOGIN BUTTON -->
@@ -1978,15 +2001,6 @@ document.addEventListener('DOMContentLoaded', function () {
                         pass.value = '';
                         pass.closest('.input-wrapper').classList.add('is-invalid');
                         pass.focus();
-                        return;
-                    }
-
-                    /* Akun belum verifikasi OTP -> langsung ke halaman verifikasi */
-                    if (o.res.redirected && /verifikasi_otp\.php/.test(o.res.url)) {
-                        resetButton();
-                        loginButton.classList.add('is-loading');
-                        loginButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span> Mengarahkan ke verifikasi OTP...';
-                        window.location.href = o.res.url;
                         return;
                     }
 

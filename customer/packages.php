@@ -239,6 +239,62 @@ const PACKAGE_REGIONS = [
     'jakarta'  => 'Jakarta',
 ];
 
+/**
+ * Seri paket yang ditampilkan (urut dari yang terkecil), sama seperti paket.php.
+ * Paket dengan nama lain di database TIDAK ditampilkan di katalog.
+ */
+const PAKET_SERI = [
+    'yesfun'    => 'YES Fun',
+    'yesplus'   => 'YES Plus',
+    'yesmax'    => 'YES Max',
+    'yespower'  => 'YES Power',
+    'yesgalaxy' => 'YES Galaxy',
+];
+
+/** Keterangan tiap paket (sama dengan paket.php). */
+const PAKET_INFO = [
+    'yesfun'    => ['tagline' => 'Pas untuk browsing, chat & media sosial',      'perangkat' => '1–3 perangkat',  'icon' => 'bi-emoji-smile'],
+    'yesplus'   => ['tagline' => 'Streaming HD lancar untuk keluarga kecil',     'perangkat' => '3–5 perangkat',  'icon' => 'bi-play-circle'],
+    'yesmax'    => ['tagline' => 'Streaming 4K, kerja & sekolah dari rumah',     'perangkat' => '5–8 perangkat',  'icon' => 'bi-tv'],
+    'yespower'  => ['tagline' => 'Gaming online & keluarga besar tanpa rebutan', 'perangkat' => '8–12 perangkat', 'icon' => 'bi-controller'],
+    'yesgalaxy' => ['tagline' => 'Kecepatan maksimal untuk kebutuhan berat',     'perangkat' => '12+ perangkat',  'icon' => 'bi-rocket-takeoff'],
+];
+
+/** 1000 Mbps -> ['1', 'Gbps'] */
+function speedParts(?float $mbps): array
+{
+    if ($mbps === null) {
+        return ['', ''];
+    }
+    if ($mbps >= 1000 && fmod($mbps, 1000) == 0.0) {
+        return [number_format($mbps / 1000, 0, ',', '.'), 'Gbps'];
+    }
+    $dec = abs($mbps - round($mbps)) < 0.001 ? 0 : 1;
+    return [number_format($mbps, $dec, ',', '.'), 'Mbps'];
+}
+
+/** Paket yang diberi label "Direkomendasikan" (sama dengan "Paling Populer" di paket.php). */
+const PAKET_POPULER = 'yesplus';
+
+/** "yesfun", "YES FUN", "Yes Fun" -> "yesfun" */
+function kunciPaket($nama): string
+{
+    return strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $nama) ?? '');
+}
+
+/** Nama tampilan: "yesfun" -> "YES Fun". Nama di luar seri dibiarkan apa adanya. */
+function namaTampilPaket($nama): string
+{
+    return PAKET_SERI[kunciPaket($nama)] ?? trim((string) $nama);
+}
+
+/** Posisi paket dalam seri (untuk pengurutan). */
+function urutanSeri($nama): int
+{
+    $pos = array_search(kunciPaket($nama), array_keys(PAKET_SERI), true);
+    return $pos === false ? PHP_INT_MAX : (int) $pos;
+}
+
 /** Pecah teks fasilitas menjadi daftar butir (baris baru, ; | atau koma). */
 function parseBenefits($text): array
 {
@@ -388,6 +444,9 @@ if ($currentPaketId > 0 && $paketTableReady) {
         if ($curRows !== []) {
             $cur = $curRows[0];
             $paketNama = trim((string) ($cur['nama_paket'] ?? '')) ?: null;
+            if ($paketNama !== null) {
+                $paketNama = namaTampilPaket($paketNama);
+            }
             $paketSpeed = is_numeric($cur['speed_mbps'] ?? null) ? (float) $cur['speed_mbps'] : null;
             $paketHarga = is_numeric($cur['harga'] ?? null) ? (float) $cur['harga'] : null;
             $paketWilayah = trim((string) ($cur['wilayah'] ?? ''));
@@ -490,6 +549,12 @@ if (!$paketTableReady) {
             continue;
         }
 
+        /* Hanya seri YES (YES Fun s/d YES Galaxy) yang ditampilkan. */
+        $seriKey = kunciPaket($name);
+        if (!isset(PAKET_SERI[$seriKey])) {
+            continue;
+        }
+
         /* Pisahkan katalog per wilayah: hanya paket di wilayah yang dipilih. */
         if ($regionCatalogUnavailable || $regionMismatch) {
             continue;
@@ -550,19 +615,26 @@ if (!$paketTableReady) {
 
         $packages[] = [
             'id'          => $id,
-            'name'        => $name,
+            'name'        => namaTampilPaket($name),
+            'order'       => urutanSeri($name),
+            'info'        => PAKET_INFO[$seriKey] ?? ['tagline' => '', 'perangkat' => '', 'icon' => 'bi-wifi'],
             'speed'       => $speed,
             'price'       => $price,
             'per_mbps'    => ($speed !== null && $speed > 0 && $price !== null) ? $price / $speed : null,
             'description' => trim((string) ($row['deskripsi'] ?? '')),
             'benefits'    => parseBenefits($row['fasilitas'] ?? ''),
-            'recommended' => isTruthyFlag($row['rekomendasi'] ?? ''),
+            'recommended' => isTruthyFlag($row['rekomendasi'] ?? '') || $seriKey === PAKET_POPULER,
             'group'       => $group,
             'action'      => $action,
             'delta'       => $delta,
         ];
     }
 }
+
+/* Urutan tampil: YES Fun -> YES Plus -> YES Max -> YES Power -> YES Galaxy */
+usort($packages, static function (array $a, array $b): int {
+    return [$a['order'], $a['price'] ?? 0, $a['id']] <=> [$b['order'], $b['price'] ?? 0, $b['id']];
+});
 
 $totalPackages = count($packages);
 
@@ -689,6 +761,56 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
         .menu-subitem.is-active { font-weight: 700; color: #3b82f6; }
         .menu-subitem.is-active .menu-subdot { opacity: 1; background: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, .18); }
         @media (prefers-reduced-motion: reduce) { .menu-dropdown-caret { transition: none; } }
+
+        /* ===== Kartu paket seri YES (warna latar & teks ikut tema terang/gelap) ===== */
+        .yes-grid { display: flex !important; flex-wrap: wrap; justify-content: center; gap: 22px; padding-top: 14px; }
+        .yes-grid > .yes-card { flex: 0 1 calc((100% - 44px) / 3); min-width: 0; }
+        @media (min-width: 1200px) { .yes-grid.count-4 > .yes-card { flex-basis: calc((100% - 66px) / 4); } }
+        @media (max-width: 1100px) { .yes-grid > .yes-card { flex-basis: calc((100% - 22px) / 2); } }
+        @media (max-width: 640px)  { .yes-grid > .yes-card { flex-basis: 100%; } }
+
+        .yes-card, .yes-card * { box-sizing: border-box; }
+        .yes-card { position: relative; display: flex; flex-direction: column; padding: 24px 22px 22px !important; border-radius: 22px !important; overflow: visible !important; animation: yesIn .5s cubic-bezier(.2,.8,.2,1) both; }
+        .yes-card:nth-child(2) { animation-delay: .06s; } .yes-card:nth-child(3) { animation-delay: .12s; }
+        .yes-card:nth-child(4) { animation-delay: .18s; } .yes-card:nth-child(5) { animation-delay: .24s; }
+        @keyframes yesIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+        .yes-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
+        .yes-icon { flex: none; width: 50px; height: 50px; border-radius: 15px; display: grid; place-items: center; font-size: 22px; color: #2563eb; background: rgba(37, 99, 235, .12); }
+        .yes-top .plan-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 0; }
+        .yes-region { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: rgba(100, 116, 139, .12); opacity: .85; }
+
+        .yes-name { margin: 0 0 4px !important; font-size: 22px !important; font-weight: 900 !important; letter-spacing: -.4px; }
+        .yes-tagline { margin: 0; min-height: 42px; font-size: 13.5px; line-height: 1.55; opacity: .7; }
+
+        .yes-speed { display: flex; align-items: baseline; gap: 6px; margin: 16px 0 14px; }
+        .yes-speed strong { font-size: 46px; line-height: 1; font-weight: 900; letter-spacing: -2px; }
+        .yes-speed span { font-size: 15px; font-weight: 800; color: #2563eb; }
+        .yes-speed em { font-style: normal; opacity: .6; }
+
+        .yes-features { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 8px; }
+        .yes-features li { display: flex; align-items: center; gap: 9px; font-size: 13.5px; }
+        .yes-features li span { opacity: .85; }
+        .yes-features i { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; color: #2563eb; background: rgba(37, 99, 235, .12); }
+
+        .yes-price { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(100, 116, 139, .18); }
+        .yes-price small { display: block; font-size: 12px; opacity: .6; }
+        .yes-price strong { font-size: 25px; font-weight: 900; letter-spacing: -.5px; }
+        .yes-price span { margin-left: 4px; font-size: 13px; opacity: .6; }
+        .yes-price em { font-style: normal; opacity: .6; }
+
+        .yes-delta { margin-top: 12px; }
+        .yes-action { margin-top: auto; padding-top: 16px; }
+        .yes-action .plan-button { width: 100%; justify-content: center; }
+
+        .yes-ribbon { position: absolute; top: -13px; left: 50%; transform: translateX(-50%); z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; border-radius: 999px; white-space: nowrap; color: #fff; font-size: 11.5px; font-weight: 800; background: linear-gradient(110deg, #123f78, #2563eb 70%, #a51e4d); box-shadow: 0 8px 18px rgba(37, 99, 235, .3); }
+        .yes-card.is-recommended:not(.is-current) { border: 2px solid #2563eb !important; box-shadow: 0 20px 48px rgba(37, 99, 235, .16) !important; }
+        .yes-card.is-recommended:not(.is-current) .yes-icon,
+        .yes-card.is-current .yes-icon { color: #fff; background: linear-gradient(145deg, #2563eb, #1d4ed8); }
+        .yes-card.is-current { border: 2px solid #16a34a !important; }
+        .yes-card.is-current .yes-icon { background: linear-gradient(145deg, #16a34a, #15803d); }
+
+        @media (prefers-reduced-motion: reduce) { .yes-card { animation: none; } }
     </style>
     <script defer src="assets/js/portal-ui.js"></script>
     <script defer src="assets/js/packages.js"></script>
@@ -1012,7 +1134,7 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
                     </div>
                 <?php endif; ?>
 
-                <div class="plan-grid" id="planGrid">
+                <div class="plan-grid yes-grid count-<?= (int) $totalPackages; ?>" id="planGrid">
                     <?php foreach ($packages as $p): ?>
                         <?php
                         $classes = 'plan-card';
@@ -1020,59 +1142,72 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
                         if ($p['recommended']) { $classes .= ' is-recommended'; }
                         $action = $p['action'];
                         ?>
-                        <article class="<?= e($classes); ?>" data-group="<?= e($p['group']); ?>">
-                            <div class="plan-badges">
-                                <?php if ($p['group'] === 'current'): ?>
-                                    <span class="plan-badge badge-current"><i class="bi bi-check-circle-fill"></i> Terdaftar</span>
-                                <?php endif; ?>
-                                <?php if ($p['recommended']): ?>
-                                    <span class="plan-badge badge-recommended"><i class="bi bi-stars"></i> Direkomendasikan</span>
-                                <?php endif; ?>
-                                <?php if ($p['group'] === 'upgrade'): ?>
-                                    <span class="plan-badge badge-upgrade"><i class="bi bi-arrow-up-circle-fill"></i> Upgrade</span>
-                                <?php endif; ?>
-                            </div>
+                        <?php [$spNum, $spUnit] = speedParts($p['speed']); ?>
+                        <article class="<?= e($classes); ?> yes-card" data-group="<?= e($p['group']); ?>">
 
-                            <h3 class="plan-name"><?= e($p['name']); ?></h3>
-
-                            <div class="plan-speed">
-                                <?php if ($p['speed'] !== null): ?>
-                                    <strong><?= e(rtrim(rtrim(number_format($p['speed'], 1, ',', '.'), '0'), ',')); ?></strong>
-                                    <span>Mbps</span>
-                                <?php else: ?>
-                                    <span>Kecepatan belum tersedia</span>
-                                <?php endif; ?>
-                            </div>
-
-                            <div class="plan-price">
-                                <?php if ($p['price'] !== null): ?>
-                                    <strong><?= e(rupiah($p['price'])); ?></strong>
-                                    <span>/ bulan</span>
-                                <?php else: ?>
-                                    <span>Harga belum tersedia</span>
-                                <?php endif; ?>
-                            </div>
-                            <?php if ($p['per_mbps'] !== null): ?>
-                                <div class="plan-permbps">≈ <?= e(rupiah(round($p['per_mbps']))); ?> per Mbps</div>
+                            <?php if ($p['recommended'] && $p['group'] !== 'current'): ?>
+                                <div class="yes-ribbon"><i class="bi bi-star-fill"></i> Direkomendasikan</div>
                             <?php endif; ?>
+
+                            <div class="yes-top">
+                                <div class="yes-icon"><i class="bi <?= e($p['info']['icon']); ?>"></i></div>
+                                <div class="plan-badges">
+                                    <?php if ($p['group'] === 'current'): ?>
+                                        <span class="plan-badge badge-current"><i class="bi bi-check-circle-fill"></i> Paket kamu</span>
+                                    <?php endif; ?>
+                                    <?php if ($p['group'] === 'upgrade'): ?>
+                                        <span class="plan-badge badge-upgrade"><i class="bi bi-arrow-up-circle-fill"></i> Upgrade</span>
+                                    <?php endif; ?>
+                                    <span class="yes-region"><i class="bi bi-geo-alt"></i> <?= e($selectedRegionLabel); ?></span>
+                                </div>
+                            </div>
+
+                            <h3 class="plan-name yes-name"><?= e($p['name']); ?></h3>
 
                             <?php if ($p['description'] !== ''): ?>
-                                <p class="plan-desc"><?= e($p['description']); ?></p>
+                                <p class="yes-tagline"><?= e($p['description']); ?></p>
+                            <?php elseif ($p['info']['tagline'] !== ''): ?>
+                                <p class="yes-tagline"><?= e($p['info']['tagline']); ?></p>
                             <?php endif; ?>
 
-                            <?php if ($p['benefits'] !== []): ?>
-                                <ul class="plan-benefits">
+                            <div class="yes-speed">
+                                <?php if ($spNum !== ''): ?>
+                                    <strong><?= e($spNum); ?></strong><span><?= e($spUnit); ?></span>
+                                <?php else: ?>
+                                    <em>Kecepatan belum tersedia</em>
+                                <?php endif; ?>
+                            </div>
+
+                            <ul class="yes-features">
+                                <?php if ($p['benefits'] !== []): ?>
                                     <?php foreach ($p['benefits'] as $benefit): ?>
-                                        <li><i class="bi bi-check2-circle"></i><span><?= e($benefit); ?></span></li>
+                                        <li><i class="bi bi-check-lg"></i><span><?= e($benefit); ?></span></li>
                                     <?php endforeach; ?>
-                                </ul>
-                            <?php endif; ?>
+                                <?php else: ?>
+                                    <?php if ($spNum !== ''): ?>
+                                        <li><i class="bi bi-lightning-charge-fill"></i><span>Kecepatan hingga <?= e($spNum . ' ' . $spUnit); ?></span></li>
+                                    <?php endif; ?>
+                                    <?php if ($p['info']['perangkat'] !== ''): ?>
+                                        <li><i class="bi bi-phone-fill"></i><span>Ideal untuk <?= e($p['info']['perangkat']); ?></span></li>
+                                    <?php endif; ?>
+                                    <li><i class="bi bi-wifi"></i><span>Internet fiber YESNET</span></li>
+                                <?php endif; ?>
+                            </ul>
+
+                            <div class="yes-price">
+                                <small>Harga langganan</small>
+                                <?php if ($p['price'] !== null): ?>
+                                    <div><strong><?= e(rupiah($p['price'])); ?></strong><span>/bulan</span></div>
+                                <?php else: ?>
+                                    <div><em>Harga belum tersedia</em></div>
+                                <?php endif; ?>
+                            </div>
 
                             <?php if ($p['delta'] !== null): ?>
-                                <div class="plan-delta">
+                                <div class="plan-delta yes-delta">
                                     <i class="bi bi-graph-up-arrow"></i>
                                     <span>
-                                        <?= e(formatSpeed(max(0.0, $p['delta']['speed']))); ?> lebih cepat dari paketmu
+                                        <?= e(formatSpeed(max(0.0, $p['delta']['speed']))); ?> lebih cepat
                                         <?php if ($p['delta']['price'] !== null && $p['delta']['price'] > 0): ?>
                                             · +<?= e(rupiah($p['delta']['price'])); ?>/bln
                                         <?php endif; ?>
@@ -1080,7 +1215,7 @@ $csrfToken = e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32)));
                                 </div>
                             <?php endif; ?>
 
-                            <div class="plan-action">
+                            <div class="plan-action yes-action">
                                 <?php if ($action['type'] === 'current'): ?>
                                     <span class="plan-button is-current-state">
                                         <i class="bi <?= e($action['icon']); ?>"></i> <?= e($action['label']); ?>
