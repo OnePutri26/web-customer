@@ -8,7 +8,7 @@
 | 3. HAPUS FILE INI setelah selesai dipakai (berisi info teknis server).
 */
 
-const CEK_KUNCI = 'GANTI-DENGAN-KATA-RAHASIA';   // minimal 12 karakter, jangan 'yesnet-cek'
+const CEK_KUNCI = 'yesnetcek2026rahasia';
 
 if (strlen(CEK_KUNCI) < 12 || CEK_KUNCI === 'GANTI-DENGAN-KATA-RAHASIA'
     || !hash_equals(CEK_KUNCI, (string) ($_GET['kunci'] ?? ''))) {
