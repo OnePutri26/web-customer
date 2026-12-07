@@ -25,6 +25,7 @@ mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/config/otp.php';
+require_once __DIR__ . '/config/cid.php';
 
 if (!isset($conn) || !($conn instanceof mysqli)) {
     error_log('[REGISTER] Koneksi database tidak ditemukan.');
@@ -315,6 +316,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new Exception('Gagal mendapatkan ID customer.');
             }
 
+            /* CID PELANGGAN (YH4 + 9 digit), dibuat otomatis di transaksi yang sama.
+               Jika pendaftaran gagal & di-rollback, nomor CID ikut batal. */
+
+            $customerCid = yn_cid_issue($conn, $customerId, 'registrasi');
+
             /* PENANDA: akun wajib verifikasi OTP */
 
             otp_mark_registration($conn, $userId);
@@ -333,6 +339,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['otp_register'] = [
                 'user_id'     => $userId,
                 'customer_id' => $customerId,
+                'cid'         => $customerCid,
                 'paket_id'    => $paketId,
                 'started'     => time(),
             ];
