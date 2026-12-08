@@ -1,33 +1,5 @@
 <?php
 
-/*
-|--------------------------------------------------------------------------
-| CID (Customer ID) YESNET
-|--------------------------------------------------------------------------
-| Format : <kode_kategori> + "4" + 9 digit angka
-| Contoh : YH4000000101    (YesHome)
-|          CG4000000102    (City Garden)
-|          YHJ4000000103   (Yeshome Jakarta)
-|          TAS104000000104 (Yeshome Tas 10)
-|
-| - kode_kategori diambil dari tabel cid_categories.
-| - Nomor 9 digit memakai SATU urutan bersama untuk semua kategori,
-|   jadi nomor yang sama tidak pernah muncul di dua pelanggan.
-| - Pendaftar baru otomatis memakai kategori bawaan (YN_CID_DEFAULT_CATEGORY).
-|   Admin bisa memindahkan kategori → prefix berubah, nomor tetap.
-|
-| Prinsip:
-| - customers.id tetap PRIMARY KEY internal. Semua relasi (tagihan,
-|   pembayaran, complaint, dll.) TIDAK diubah dan tetap memakai customers.id.
-| - customers.cid adalah identitas PUBLIK pelanggan (yang ditampilkan).
-| - Nomor diambil dari tabel `cid_sequence` (counter yang hanya naik),
-|   dikunci dengan SELECT ... FOR UPDATE di dalam transaksi.
-| - Setiap CID yang pernah terbit dicatat di `cid_registry`. CID & nomornya
-|   tidak pernah diberikan ke pelanggan lain, termasuk jika pelanggan dihapus.
-|
-| Tabel `cid_sequence` dan `cid_registry` dibuat oleh database/cid_migration.sql.
-*/
-
 const YN_CID_SEPARATOR        = '4';
 const YN_CID_DIGITS           = 9;
 const YN_CID_MAX              = 999999999;
