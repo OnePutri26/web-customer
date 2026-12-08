@@ -262,7 +262,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $bolehMasuk = in_array($userStatus, $activeStatuses, true);
 
-                /* Akun baru yang dulu menunggu OTP -> langsung aktif */
+                /*
+                 * Akun baru yang masih menunggu OTP:
+                 * - OTP wajib & kanal siap -> lanjutkan ke halaman verifikasi OTP
+                 * - selain itu            -> langsung diaktifkan
+                 */
+                if (
+                    !$bolehMasuk
+                    && function_exists('otp_required') && otp_required()
+                    && otp_registration_pending($conn, (int)$user['id'])
+                ) {
+                    $stmt->close();
+                    session_regenerate_id(true);
+                    unset($_SESSION['csrf_login'], $_SESSION['login_attempts'], $_SESSION['login_lock_until']);
+                    $_SESSION['otp_register'] = [
+                        'user_id' => (int)$user['id'],
+                        'started' => time(),
+                    ];
+                    yn_flash('otp', 'Akun kamu belum diverifikasi. Pilih metode untuk menerima kode OTP.');
+                    yn_redirect('verifikasi_otp.php');
+                }
+
                 if (!$bolehMasuk && loginAktifkanAkunBaru($conn, (int)$user['id'])) {
                     $bolehMasuk = true;
                     $user['status'] = 1;

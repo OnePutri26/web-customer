@@ -45,6 +45,13 @@ $YESNET_OTP = [
      * dan semua user yang sedang login harus login ulang satu kali.
      */
     'app_key'        => '',
+
+    /* ===== WAJIB OTP SAAT REGISTRASI =====
+     * true  = pendaftar baru harus memasukkan kode OTP (email / WhatsApp).
+     *         Otomatis TIDAK wajib selama email & token Fonnte di atas masih kosong.
+     * false = OTP dimatikan, akun langsung aktif setelah daftar.
+     */
+    'otp_wajib'      => true,
 ];
 
 /* ---------------- Turunan otomatis (tidak perlu diubah) ---------------- */
@@ -106,6 +113,9 @@ return [
 
     /* mail() bawaan PHP. Biarkan FALSE, pakai SMTP di atas. */
     'use_php_mail' => false,
+
+    /* Wajib OTP saat registrasi (lihat $YESNET_OTP['otp_wajib'] di atas) */
+    'otp_wajib' => (bool) ($YESNET_OTP['otp_wajib'] ?? true),
 
     /* HANYA untuk server lokal (XAMPP). WAJIB kosong di server online. */
     'dev_log_file' => yn_env('YESNET_OTP_DEV_LOG') ?: '',

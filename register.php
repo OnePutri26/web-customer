@@ -241,7 +241,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $passwordHash = password_hash($password, PASSWORD_DEFAULT);
 
             $role = 'customer';
-            $status = (int) otp_config()['status_pending'];
+
+            /* OTP wajib → akun menunggu verifikasi; OTP tidak wajib → langsung aktif */
+            $otpWajib = otp_required();
+            $status = (int) otp_config()[$otpWajib ? 'status_pending' : 'status_active'];
 
             /* INSERT USERS */
 
@@ -323,9 +326,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             /* PENANDA: akun wajib verifikasi OTP */
 
-            otp_mark_registration($conn, $userId);
+            if ($otpWajib) {
+                otp_mark_registration($conn, $userId);
+            }
 
             $conn->commit();
+
+            /* OTP TIDAK WAJIB: akun sudah aktif, langsung ke halaman login */
+
+            if (!$otpWajib) {
+                session_regenerate_id(true);
+                unset($_SESSION['csrf_register']);
+                $_SESSION['login_success'] = 'Pendaftaran berhasil. CID kamu: ' . $customerCid . '. Silakan login.';
+                yn_redirect('login.php');
+            }
 
             /*
             |--------------------------------------------------------------------------

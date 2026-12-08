@@ -57,7 +57,7 @@ function otp_config(): array
         $file = __DIR__ . '/otp_config.php';
         $cfg = is_file($file) ? (array) include $file : [];
         /* use_php_mail default FALSE: mail() di XAMPP/localhost "berhasil" tapi email tidak pernah sampai */
-        $cfg += ['smtp' => [], 'whatsapp' => [], 'sms' => [], 'status_pending' => 0, 'status_active' => 1, 'dev_log_file' => '', 'app_url' => '', 'use_php_mail' => false, 'ca_file' => ''];
+        $cfg += ['smtp' => [], 'whatsapp' => [], 'sms' => [], 'status_pending' => 0, 'status_active' => 1, 'dev_log_file' => '', 'app_url' => '', 'use_php_mail' => false, 'ca_file' => '', 'otp_wajib' => true];
         $cfg['smtp'] += ['host' => '', 'port' => 587, 'encryption' => 'tls', 'username' => '', 'password' => '', 'from_email' => '', 'from_name' => 'YESNET', 'timeout' => 15];
         $cfg['whatsapp'] += ['provider' => '', 'fonnte_token' => '', 'generic' => []];
         $cfg['sms'] += ['url' => ''];
@@ -638,6 +638,22 @@ function otp_whatsapp_ready(): bool
         || ($wa['provider'] === 'meta' && !empty($wa['meta_token']) && !empty($wa['meta_phone_number_id']))
         || ($wa['provider'] === 'generic' && !empty($wa['generic']['url']))
     );
+}
+
+/*
+ * Apakah registrasi WAJIB verifikasi OTP?
+ * TRUE hanya jika 'otp_wajib' aktif DAN minimal satu kanal (email / WhatsApp)
+ * sudah dikonfigurasi. Jika belum ada kanal yang siap, registrasi tidak
+ * tersangkut: akun langsung aktif.
+ */
+function otp_required(): bool
+{
+    $cfg = otp_config();
+    if (empty($cfg['otp_wajib'])) {
+        return false;
+    }
+    $ch = otp_channels();
+    return !empty($ch['email']) || !empty($ch['whatsapp']);
 }
 
 function otp_channel_label(string $channel): string
