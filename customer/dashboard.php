@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/auth.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../inc/service_notifications.php';
+require_once __DIR__ . '/../config/cid.php';
 requireRole('customer');
 date_default_timezone_set('Asia/Jakarta');
 
@@ -213,10 +214,20 @@ $paketTableAvailable = tableExists($conn, 'paket_wifi')
 $joinPaket = $paketTableAvailable ? "LEFT JOIN paket_wifi p ON p.id = c.paket_id" : "";
 $customerSelect = ['c.id'];
 $customerStatusAvailable = columnExists($conn, 'customers', 'status_langganan');
-foreach (['paket_id', 'status_langganan', 'nama', 'name'] as $column) {
+foreach (['paket_id', 'status_langganan', 'nama', 'name', 'cid'] as $column) {
     if (columnExists($conn, 'customers', $column)) {
         $customerSelect[] = "c.`{$column}`";
     }
+}
+
+/* Kategori CID (lokasi), hanya untuk keterangan di samping CID */
+$joinCidCategory = '';
+if (
+    columnExists($conn, 'customers', 'cid_category_id')
+    && allColumnsExist($conn, 'cid_categories', ['id', 'nama_kategori'])
+) {
+    $joinCidCategory = 'LEFT JOIN cid_categories cc ON cc.id = c.cid_category_id';
+    $customerSelect[] = 'cc.`nama_kategori` AS `cid_kategori`';
 }
 $selectPaket = [];
 foreach ($paketColumns as $column => $alias) {
@@ -229,7 +240,7 @@ try {
     $rows = queryRows(
         $conn,
         "SELECT " . implode(', ', array_merge($customerSelect, $selectPaket)) . "
-         FROM customers c {$joinPaket}
+         FROM customers c {$joinPaket} {$joinCidCategory}
          WHERE c.user_id = ? LIMIT 1",
         'i',
         [$userId]
@@ -247,7 +258,17 @@ if ($rows === []) {
 }
 
 $customer = $rows[0];
-$customerId = (int) ($customer['id'] ?? 0);
+$customerId = (int) ($customer['id'] ?? 0);   // ID internal, hanya untuk relasi
+
+/* ======================== CID (identitas publik pelanggan) ======================== */
+/* Hanya dibaca dari database. Dashboard tidak pernah membuat atau mengubah CID. */
+
+$customerCid = yn_cid_normalize((string) ($customer['cid'] ?? ''));
+if (!yn_cid_is_valid($customerCid)) {
+    $customerCid = '';
+}
+$cidKategori = trim((string) ($customer['cid_kategori'] ?? ''));
+$cidSubtitle = $customerCid !== '' ? 'CID ' . $customerCid : 'Customer';
 
 try {
     yesnetNotificationSyncPayments($conn, $userId, $customerId);
@@ -553,6 +574,65 @@ $quickServices = [
     <link rel="stylesheet" href="assets/css/portal-unified.css">
     <meta name="notification-csrf" content="<?= e($_SESSION['csrf_notification'] ??= bin2hex(random_bytes(32))); ?>">
     <script defer src="assets/js/portal-ui.js"></script>
+    <style>
+        /* ---------- Customer ID (CID) ---------- */
+        .cid-badge {
+            display: inline-flex; align-items: center; gap: 12px;
+            margin: 4px 0 18px; padding: 10px 10px 10px 12px;
+            max-width: 100%;
+            background: rgba(255, 255, 255, .14);
+            border: 1px solid rgba(255, 255, 255, .28);
+            border-radius: 14px;
+            backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+            color: #fff;
+        }
+        .cid-badge-icon {
+            flex: 0 0 auto; width: 38px; height: 38px; border-radius: 10px;
+            display: grid; place-items: center;
+            background: rgba(255, 255, 255, .2); font-size: 1.05rem;
+        }
+        .cid-badge-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+        .cid-badge-label {
+            font-size: .7rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+            opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .cid-badge-value {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 1.08rem; font-weight: 700; letter-spacing: .06em;
+            overflow-wrap: anywhere;
+        }
+        .cid-copy {
+            margin-left: auto;
+            flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
+            padding: 8px 12px; border: 0; border-radius: 10px;
+            background: #fff; color: #0f4cdb; font-weight: 700; font-size: .8rem;
+            cursor: pointer; transition: transform .15s ease, background-color .15s ease;
+        }
+        .cid-copy:hover { transform: translateY(-1px); }
+        .cid-copy:focus-visible { outline: 3px solid rgba(255, 255, 255, .7); outline-offset: 2px; }
+        .cid-copy.is-copied { background: #16a34a; color: #fff; }
+        .cid-toast {
+            position: fixed; left: 50%; bottom: 24px; z-index: 2000;
+            transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+            display: inline-flex; align-items: center; gap: 8px;
+            padding: 10px 16px; border-radius: 12px;
+            background: #172033; color: #fff; font-size: .875rem; font-weight: 600;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, .25);
+            max-width: calc(100% - 32px);
+            transition: opacity .2s ease, transform .2s ease;
+        }
+        .cid-toast.show { opacity: 1; transform: translate(-50%, 0); }
+        .cid-toast i { color: #4ade80; }
+        .cid-toast.is-error i { color: #f87171; }
+        @media (max-width: 576px) {
+            .cid-badge { display: flex; width: 100%; }
+            .cid-copy span { display: none; }
+            .cid-copy { padding: 10px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .cid-copy, .cid-toast { transition: none; }
+        }
+    </style>
 </head>
 
 <body class="dashboard-page">
@@ -622,7 +702,7 @@ $quickServices = [
             <div class="sidebar-user-avatar"><?= e($avatar); ?></div>
             <div class="sidebar-user-info">
                 <strong><?= e($nama); ?></strong>
-                <span>ID pelanggan #<?= $customerId; ?></span>
+                <span><?= e($cidSubtitle); ?></span>
             </div>
         </div>
     </aside>
@@ -667,7 +747,7 @@ $quickServices = [
                     <div class="top-profile-avatar"><?= e($avatar); ?></div>
                     <div class="top-profile-info">
                         <strong><?= e($nama); ?></strong>
-                        <span>ID pelanggan #<?= $customerId; ?></span>
+                        <span><?= e($cidSubtitle); ?></span>
                     </div>
                 </a>
             </div>
@@ -684,6 +764,25 @@ $quickServices = [
                     <div class="hero-label"><span class="hero-label-dot"></span> Manajemen WiFi</div>
                     <h2>Halo, <?= e($nama); ?> 👋</h2>
                     <p><?= e($heroText); ?></p>
+
+                    <!-- Customer ID (hanya baca) -->
+                    <?php if ($customerCid !== ''): ?>
+                        <div class="cid-badge">
+                            <span class="cid-badge-icon" aria-hidden="true"><i class="bi bi-person-badge-fill"></i></span>
+                            <span class="cid-badge-text">
+                                <span class="cid-badge-label">
+                                    Customer ID<?= $cidKategori !== '' ? ' · ' . e($cidKategori) : ''; ?>
+                                </span>
+                                <strong class="cid-badge-value" id="customerCidValue"><?= e($customerCid); ?></strong>
+                            </span>
+                            <button type="button" class="cid-copy" data-cid-copy="<?= e($customerCid); ?>"
+                                    aria-label="Salin Customer ID <?= e($customerCid); ?>" title="Salin CID">
+                                <i class="bi bi-copy" aria-hidden="true"></i>
+                                <span>Salin</span>
+                            </button>
+                        </div>
+                    <?php endif; ?>
+
                     <div class="hero-actions">
                         <a href="<?= e($heroLink); ?>" class="hero-button">
                             <i class="bi <?= e($heroIcon); ?>"></i> <?= e($heroButton); ?>
@@ -1221,6 +1320,11 @@ $quickServices = [
         </div>
     </section>
 </div>
+<div class="cid-toast" id="cidToast" role="status" aria-live="polite">
+    <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
+    <span id="cidToastText">CID berhasil disalin</span>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
 <script>
@@ -1439,6 +1543,69 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
     }
+
+    /* ---------------- SALIN CUSTOMER ID ---------------- */
+
+    const cidToast = document.getElementById('cidToast');
+    const cidToastText = document.getElementById('cidToastText');
+    let cidToastTimer = null;
+
+    function showCidToast(message, isError) {
+        if (!cidToast) { return; }
+        cidToastText.textContent = message;
+        cidToast.classList.toggle('is-error', Boolean(isError));
+        const icon = cidToast.querySelector('i');
+        if (icon) { icon.className = 'bi ' + (isError ? 'bi-x-circle-fill' : 'bi-check-circle-fill'); }
+        cidToast.classList.add('show');
+        window.clearTimeout(cidToastTimer);
+        cidToastTimer = window.setTimeout(function () { cidToast.classList.remove('show'); }, 2200);
+    }
+
+    function fallbackCopyText(text) {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (error) { ok = false; }
+        document.body.removeChild(area);
+        return ok;
+    }
+
+    document.querySelectorAll('[data-cid-copy]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            const text = button.dataset.cidCopy || '';
+            const label = button.querySelector('span');
+            const icon = button.querySelector('i');
+
+            const done = function (ok) {
+                if (!ok) {
+                    showCidToast('Gagal menyalin. Salin CID secara manual.', true);
+                    return;
+                }
+                showCidToast('CID ' + text + ' berhasil disalin', false);
+                button.classList.add('is-copied');
+                if (icon) { icon.className = 'bi bi-check-lg'; }
+                if (label) { label.textContent = 'Tersalin'; }
+                window.setTimeout(function () {
+                    button.classList.remove('is-copied');
+                    if (icon) { icon.className = 'bi bi-copy'; }
+                    if (label) { label.textContent = 'Salin'; }
+                }, 1800);
+            };
+
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text)
+                    .then(function () { done(true); })
+                    .catch(function () { done(fallbackCopyText(text)); });
+            } else {
+                done(fallbackCopyText(text));
+            }
+        });
+    });
 
     /* ---------------- POLLING DATA DASHBOARD ---------------- */
 
