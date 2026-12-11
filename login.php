@@ -366,7 +366,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <meta
         name="description"
-        content="Login WiFi Management System YESNET"
+        content="Masuk ke Portal Pelanggan YESNET untuk melihat tagihan, status pemasangan, dan layanan internet Anda."
     >
 
     <title>Login | YESNET</title>
@@ -1561,13 +1561,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </div>
 
                 <h1>
-                    WiFi<br>
-                    <span>Management</span>
+                    Portal<br>
+                    <span>Pelanggan</span>
                 </h1>
 
                 <p>
-                    Kelola layanan WiFi dengan lebih mudah,
-                    cepat, dan terorganisir dalam satu sistem.
+                    Cek tagihan, status pemasangan, dan layanan
+                    internet YESNET Anda di satu tempat.
                 </p>
 
                 <div class="feature-list">
@@ -1740,6 +1740,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     </div>
 
+                    <div style="text-align:right;margin-top:8px;font-size:14px">
+                        <a href="lupa_password.php">Lupa password?</a>
+                    </div>
+
                 </div>
 
                 <!-- LOGIN BUTTON -->
@@ -1771,10 +1775,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             <div class="register-text">
 
-                Sudah punya akun?
+                Pelanggan lama yang sudah terdaftar?
 
                 <a href="login.php?mode=existing" id="existingLink">
-                    Login Existing Account
+                    Masuk sebagai pelanggan lama
                 </a>
 
             </div>

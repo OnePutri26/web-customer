@@ -60,12 +60,21 @@ foreach (['status', 'status_paket'] as $col) {
 $userId = $_SESSION['user_id'] ?? null;
 if ($userId !== null && ctype_digit((string)$userId)) {
     try {
-        // SESUAIKAN query ini dengan tabel/kolom status langganan di database YesNet.
-        $stmt = $conn->prepare("SELECT 1 FROM langganan WHERE user_id = ? AND LOWER(status) IN ('aktif','active') LIMIT 1");
-        $stmt->bind_param('i', $userId);
+        /*
+         * Tabel `langganan` tidak ada di skema YESNET, sehingga query lama selalu
+         * gagal dan customer aktif ikut masuk alur pendaftaran baru.
+         * Sekarang membaca customers.status_langganan (kolom yang dipakai
+         * config/auth.php) dan memakai isAktif() dari config/app.php.
+         * config/auth.php sengaja TIDAK dimuat di sini: memuatnya setelah
+         * config/app.php memicu "Cannot redeclare requireRole()".
+         */
+        $stmt = $conn->prepare('SELECT status_langganan FROM customers WHERE user_id = ? LIMIT 1');
+        $uid = (int) $userId;
+        $stmt->bind_param('i', $uid);
         $stmt->execute();
-        $aktif = (bool)$stmt->get_result()->fetch_row();
+        $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
+        $aktif = $row !== null && isAktif((string) ($row['status_langganan'] ?? ''));
 
         if ($aktif) {
             // redirect.php seharusnya mengarahkan customer aktif ke dashboard.

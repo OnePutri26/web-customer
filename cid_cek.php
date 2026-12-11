@@ -5,16 +5,16 @@
 | CEK SISTEM CID (SEMENTARA) — HAPUS FILE INI SETELAH SELESAI
 |--------------------------------------------------------------------------
 | Taruh di folder root (sejajar register.php), lalu buka:
-|   https://alamat-website/cid_cek.php?key=yesnet-cek
+|   https://alamat-website/cid_cek.php?key=<YESNET_DIAGNOSTICS_KEY>
 |
 | Semua uji tulis dilakukan di dalam transaksi yang selalu di-ROLLBACK,
 | jadi tidak ada data yang tersimpan.
 */
 
-if (($_GET['key'] ?? '') !== 'yesnet-cek') {
-    http_response_code(404);
-    exit;
-}
+// Kunci lama 'yesnet-cek' sudah publik di repository; kini memakai
+// YESNET_DIAGNOSTICS_KEY dari environment server (app/helpers/diagnostics_guard.php).
+require_once __DIR__ . '/app/helpers/diagnostics_guard.php';
+yesnetRequireDiagnosticsAccess();
 
 header('Content-Type: text/plain; charset=utf-8');
 header('Cache-Control: no-store');

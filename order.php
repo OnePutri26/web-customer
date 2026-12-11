@@ -6,7 +6,8 @@
  * Isi error lengkap selalu dicatat ke log error PHP, apa pun nilainya.
  * Set false setelah order berhasil dan sebelum dipakai pelanggan sungguhan.
  */
-$orderDebug = true;
+// Debug hanya aktif bila server men-set YESNET_DEBUG=1. JANGAN aktif di produksi.
+$orderDebug = getenv('YESNET_DEBUG') === '1';
 
 if ($orderDebug) {
     ini_set('display_errors', '1');

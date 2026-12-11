@@ -6,7 +6,8 @@
  * Isi error lengkap selalu dicatat ke log error PHP, apa pun nilainya.
  * Set false setelah pembayaran berhasil diuji.
  */
-$pembayaranDebug = true;
+// Debug hanya aktif bila server men-set YESNET_DEBUG=1. JANGAN aktif di produksi.
+$pembayaranDebug = getenv('YESNET_DEBUG') === '1';
 
 if ($pembayaranDebug) {
     ini_set('display_errors', '1');
