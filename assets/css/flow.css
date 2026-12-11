@@ -1,0 +1,26 @@
+body.yn-flow { font-family: var(--yn-font); }
+
+.yn-flow .navbar { min-height: 64px; background: rgba(255, 255, 255, .97); box-shadow: none; }
+.yn-flow .flow-logo { height: 36px; width: auto; display: block; }
+.yn-flow .navbar .nav-links a { min-height: var(--yn-touch); }
+.yn-flow .navbar > .btn { min-height: var(--yn-touch); }
+
+/* Gradien lama pada tombol → warna solid brand */
+.yn-flow .btn-primary { background: var(--yn-primary); box-shadow: none; }
+.yn-flow .btn-primary:hover { background: var(--yn-primary-hover); }
+
+/* Stepper berlabel */
+.yn-flow .yn-steps { margin-bottom: var(--yn-space-2); }
+.yn-flow .stepper-label { margin: 0 0 var(--yn-space-5); font-size: var(--yn-text-sm); color: var(--yn-text-muted); }
+
+/* Footer bantuan */
+.flow-footer {
+    padding: var(--yn-space-5) var(--yn-space-4) var(--yn-space-7);
+    text-align: center; font-size: var(--yn-text-sm); color: var(--yn-text-muted);
+}
+.flow-footer p { margin: 0 0 6px; }
+.flow-footer a { font-weight: 600; }
+
+@media (max-width: 420px) {
+    .yn-flow .flow-logo { height: 32px; }
+}

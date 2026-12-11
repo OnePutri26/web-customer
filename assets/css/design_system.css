@@ -1,0 +1,328 @@
+:root {
+    /* ---- Brand ---- */
+    --yn-primary: #103b73;
+    --yn-primary-hover: #0b2c57;
+    --yn-primary-soft: #e8eef7;
+    --yn-accent: #d21f32;
+    --yn-accent-soft: #fdecee;
+
+    /* ---- Netral ---- */
+    --yn-bg: #f5f7fb;
+    --yn-surface: #ffffff;
+    --yn-surface-muted: #f8fafc;
+    --yn-border: #dfe5ee;
+    --yn-border-strong: #c3cddb;
+    --yn-text: #10213b;          /* 16.1:1 di putih */
+    --yn-text-muted: #51607a;    /*  6.4:1 di putih (lulus WCAG AA) */
+    --yn-text-subtle: #6b778c;   /*  4.5:1 — hanya untuk teks bantu */
+
+    /* ---- Status (badge, alert, validasi) ---- */
+    --yn-success: #12784a;   --yn-success-soft: #e7f6ee;
+    --yn-warning: #9a5b00;   --yn-warning-soft: #fff4dc;
+    --yn-danger:  #b42318;   --yn-danger-soft:  #fdecea;
+    --yn-info:    #1d5bbf;   --yn-info-soft:    #e9f1fd;
+
+    /* ---- Tipografi ---- */
+    --yn-font: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --yn-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --yn-text-xs: 0.8125rem;   /* 13px — label kecil, badge */
+    --yn-text-sm: 0.875rem;    /* 14px — teks bantu */
+    --yn-text-base: 1rem;      /* 16px — isi & input (cegah zoom iOS) */
+    --yn-text-lg: 1.125rem;    /* 18px */
+    --yn-text-xl: 1.375rem;    /* 22px — judul kartu */
+    --yn-text-2xl: clamp(1.5rem, 1.2rem + 1.4vw, 2rem);      /* judul halaman */
+    --yn-text-3xl: clamp(1.875rem, 1.4rem + 2.4vw, 2.75rem); /* hero */
+    --yn-leading: 1.6;
+    --yn-leading-tight: 1.2;
+
+    /* ---- Ruang (skala 4px) ---- */
+    --yn-space-1: 4px;  --yn-space-2: 8px;  --yn-space-3: 12px;
+    --yn-space-4: 16px; --yn-space-5: 24px; --yn-space-6: 32px;
+    --yn-space-7: 48px; --yn-space-8: 64px;
+
+    /* ---- Bentuk & bayangan ---- */
+    --yn-radius-sm: 8px;
+    --yn-radius: 12px;
+    --yn-radius-lg: 16px;
+    --yn-radius-pill: 999px;
+    --yn-shadow-sm: 0 1px 2px rgba(16, 33, 59, 0.06);
+    --yn-shadow: 0 6px 20px rgba(16, 33, 59, 0.08);
+    --yn-shadow-lg: 0 18px 40px rgba(16, 33, 59, 0.14);
+    --yn-focus: 0 0 0 3px rgba(16, 59, 115, 0.35);
+
+    /* ---- Layout ---- */
+    --yn-container: 1120px;
+    --yn-touch: 44px;          /* ukuran sentuh minimum */
+    --yn-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* =========================================================================
+   JEMBATAN — memetakan variabel lama ke token baru (tanpa ubah markup)
+   assets/css/yesnet.css dipakai oleh: order, pembayaran, verifikasi,
+   status_order, detail_paket, hasil_pembayaran, request_coverage.
+   ========================================================================= */
+:root {
+    --blue: var(--yn-primary);
+    --blue-dark: var(--yn-primary-hover);
+    --sky: #2f6fb8;
+    --navy: var(--yn-text);
+    --ink: var(--yn-text);
+    --muted: var(--yn-text-muted);
+    --bg: var(--yn-bg);
+    --card: var(--yn-surface);
+    --line: var(--yn-border);
+    --soft: var(--yn-primary-soft);
+    --ok: var(--yn-success);
+    --err: var(--yn-danger);
+    --warn: #d98a00;
+    --radius: var(--yn-radius-lg);
+    --shadow: var(--yn-shadow);
+}
+
+/* =========================================================================
+   DASAR
+   ========================================================================= */
+.yn-scope,
+.yn-scope * { box-sizing: border-box; }
+
+.yn-scope {
+    font-family: var(--yn-font);
+    font-size: var(--yn-text-base);
+    line-height: var(--yn-leading);
+    color: var(--yn-text);
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: none;
+    box-shadow: var(--yn-focus);
+    border-radius: var(--yn-radius-sm);
+}
+
+.yn-sr-only {
+    position: absolute !important;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0);
+    white-space: nowrap; border: 0;
+}
+
+.yn-skip-link {
+    position: absolute; left: var(--yn-space-3); top: -60px; z-index: 3000;
+    padding: var(--yn-space-2) var(--yn-space-4);
+    background: var(--yn-primary); color: #fff;
+    border-radius: var(--yn-radius-sm); font-weight: 700; text-decoration: none;
+}
+.yn-skip-link:focus { top: var(--yn-space-3); }
+
+.yn-container { width: min(100% - 2 * var(--yn-space-4), var(--yn-container)); margin-inline: auto; }
+
+/* ---- Tipografi ---- */
+.yn-h1 { font-size: var(--yn-text-3xl); line-height: var(--yn-leading-tight); font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+.yn-h2 { font-size: var(--yn-text-2xl); line-height: var(--yn-leading-tight); font-weight: 800; letter-spacing: -0.01em; margin: 0; }
+.yn-h3 { font-size: var(--yn-text-xl);  line-height: 1.3; font-weight: 700; margin: 0; }
+.yn-lead { font-size: var(--yn-text-lg); color: var(--yn-text-muted); margin: 0; }
+.yn-muted { color: var(--yn-text-muted); }
+.yn-small { font-size: var(--yn-text-sm); }
+
+/* =========================================================================
+   TOMBOL
+   ========================================================================= */
+.yn-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--yn-space-2);
+    min-height: var(--yn-touch);
+    padding: 10px 20px;
+    border: 1px solid transparent; border-radius: var(--yn-radius);
+    font: 700 var(--yn-text-base)/1.2 var(--yn-font);
+    text-decoration: none; cursor: pointer; white-space: nowrap;
+    transition: background-color .15s var(--yn-ease), border-color .15s, color .15s, box-shadow .15s;
+}
+.yn-btn:disabled, .yn-btn[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+
+.yn-btn--primary { background: var(--yn-primary); color: #fff; }
+.yn-btn--primary:hover { background: var(--yn-primary-hover); }
+
+.yn-btn--secondary { background: var(--yn-surface); color: var(--yn-primary); border-color: var(--yn-border-strong); }
+.yn-btn--secondary:hover { border-color: var(--yn-primary); background: var(--yn-primary-soft); }
+
+.yn-btn--ghost { background: transparent; color: var(--yn-primary); }
+.yn-btn--ghost:hover { background: var(--yn-primary-soft); }
+
+.yn-btn--danger { background: var(--yn-danger); color: #fff; }
+.yn-btn--whatsapp { background: #128c4a; color: #fff; }
+
+.yn-btn--sm { min-height: 36px; padding: 6px 14px; font-size: var(--yn-text-sm); }
+.yn-btn--lg { min-height: 52px; padding: 14px 28px; font-size: var(--yn-text-lg); }
+.yn-btn--block { display: flex; width: 100%; }
+
+.yn-btn.is-loading { position: relative; color: transparent !important; pointer-events: none; }
+.yn-btn.is-loading::after {
+    content: ""; position: absolute; width: 18px; height: 18px;
+    border: 2px solid rgba(255,255,255,.55); border-top-color: #fff; border-radius: 50%;
+    animation: yn-spin .7s linear infinite;
+}
+.yn-btn--secondary.is-loading::after, .yn-btn--ghost.is-loading::after {
+    border-color: var(--yn-primary-soft); border-top-color: var(--yn-primary);
+}
+
+/* =========================================================================
+   FORMULIR
+   ========================================================================= */
+.yn-field { display: grid; gap: 6px; margin-bottom: var(--yn-space-4); }
+.yn-label { font-weight: 700; font-size: var(--yn-text-sm); color: var(--yn-text); }
+.yn-label .yn-req { color: var(--yn-danger); margin-left: 2px; }
+.yn-hint { font-size: var(--yn-text-sm); color: var(--yn-text-muted); }
+
+.yn-input, .yn-select, .yn-textarea {
+    width: 100%; min-height: var(--yn-touch);
+    padding: 10px 14px;
+    background: var(--yn-surface); color: var(--yn-text);
+    border: 1px solid var(--yn-border-strong); border-radius: var(--yn-radius);
+    font: 500 var(--yn-text-base)/1.4 var(--yn-font); /* 16px: iOS tidak zoom */
+    transition: border-color .15s, box-shadow .15s;
+}
+.yn-textarea { min-height: 112px; resize: vertical; }
+.yn-input::placeholder, .yn-textarea::placeholder { color: var(--yn-text-subtle); }
+.yn-input:focus, .yn-select:focus, .yn-textarea:focus { outline: none; border-color: var(--yn-primary); box-shadow: var(--yn-focus); }
+
+/* Validasi: tambahkan .is-invalid / .is-valid, atau aria-invalid="true" */
+.yn-input.is-invalid, .yn-select.is-invalid, .yn-textarea.is-invalid,
+.yn-input[aria-invalid="true"], .yn-textarea[aria-invalid="true"] { border-color: var(--yn-danger); background: #fffafa; }
+.yn-input.is-valid, .yn-textarea.is-valid { border-color: var(--yn-success); }
+.yn-error-text { display: flex; gap: 6px; font-size: var(--yn-text-sm); color: var(--yn-danger); font-weight: 600; }
+.yn-error-text::before { content: "!"; display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--yn-danger); color: #fff; font-size: 12px; }
+
+.yn-check { display: flex; gap: var(--yn-space-3); align-items: flex-start; min-height: var(--yn-touch); cursor: pointer; }
+.yn-check input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--yn-primary); flex: none; }
+
+/* =========================================================================
+   KARTU
+   ========================================================================= */
+.yn-card {
+    background: var(--yn-surface);
+    border: 1px solid var(--yn-border); border-radius: var(--yn-radius-lg);
+    box-shadow: var(--yn-shadow-sm);
+    padding: clamp(var(--yn-space-4), 3vw, var(--yn-space-5));
+}
+.yn-card--raised { box-shadow: var(--yn-shadow); }
+.yn-card--selected { border-color: var(--yn-primary); box-shadow: 0 0 0 2px var(--yn-primary); }
+.yn-card__title { font-size: var(--yn-text-lg); font-weight: 800; margin: 0 0 var(--yn-space-1); }
+.yn-card__meta  { font-size: var(--yn-text-sm); color: var(--yn-text-muted); }
+
+/* Kartu paket internet */
+.yn-plan { display: flex; flex-direction: column; gap: var(--yn-space-3); }
+.yn-plan > * { margin: 0; }
+.yn-plan > .yn-badge { align-self: flex-start; }
+.yn-plan__speed { font-size: var(--yn-text-2xl); font-weight: 800; color: var(--yn-primary); line-height: 1; }
+.yn-plan__price { font-size: var(--yn-text-xl); font-weight: 800; }
+.yn-plan__price small { font-size: var(--yn-text-sm); font-weight: 600; color: var(--yn-text-muted); }
+.yn-plan__features { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--yn-text-sm); }
+.yn-plan__features li::before { content: "✓"; color: var(--yn-success); font-weight: 800; margin-right: 8px; }
+.yn-plan .yn-btn { margin-top: auto; }
+
+/* Ringkasan biaya (order / pembayaran) */
+.yn-summary { display: grid; gap: var(--yn-space-2); margin: 0; }
+.yn-summary__row { display: flex; justify-content: space-between; gap: var(--yn-space-4); font-size: var(--yn-text-sm); }
+.yn-summary__row dt { color: var(--yn-text-muted); }
+.yn-summary__row dd { margin: 0; font-weight: 700; text-align: right; }
+.yn-summary__total { border-top: 1px dashed var(--yn-border-strong); padding-top: var(--yn-space-3); font-size: var(--yn-text-lg); }
+
+/* =========================================================================
+   NAVIGASI
+   ========================================================================= */
+.yn-nav { position: sticky; top: 0; z-index: 1000; background: rgba(255,255,255,.96); border-bottom: 1px solid var(--yn-border); }
+.yn-nav__inner { display: flex; align-items: center; justify-content: space-between; gap: var(--yn-space-4); min-height: 64px; }
+.yn-nav__links { display: flex; gap: var(--yn-space-1); }
+.yn-nav__links a { display: inline-flex; align-items: center; min-height: var(--yn-touch); padding: 0 var(--yn-space-3); border-radius: var(--yn-radius-sm); color: var(--yn-text); font-weight: 600; text-decoration: none; }
+.yn-nav__links a:hover, .yn-nav__links a[aria-current="page"] { background: var(--yn-primary-soft); color: var(--yn-primary); }
+
+/* Stepper alur berlangganan — label terlihat, tidak hanya garis */
+.yn-steps { display: flex; gap: var(--yn-space-2); list-style: none; margin: 0 0 var(--yn-space-5); padding: 0; counter-reset: yn-step; overflow-x: auto; scrollbar-width: none; }
+.yn-steps::-webkit-scrollbar { display: none; }
+.yn-steps li { counter-increment: yn-step; flex: 1 0 auto; display: flex; align-items: center; gap: var(--yn-space-2); min-width: max-content; font-size: var(--yn-text-xs); font-weight: 700; color: var(--yn-text-subtle); }
+.yn-steps li::before { content: counter(yn-step); display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 50%; border: 2px solid var(--yn-border-strong); background: var(--yn-surface); }
+.yn-steps li.is-done { color: var(--yn-text-muted); }
+.yn-steps li.is-done::before { content: "✓"; background: var(--yn-success); border-color: var(--yn-success); color: #fff; }
+.yn-steps li.is-current { color: var(--yn-primary); }
+.yn-steps li.is-current::before { background: var(--yn-primary); border-color: var(--yn-primary); color: #fff; }
+.yn-steps li + li::after { content: none; }
+/* Layar kecil: hanya label tahap aktif yang ditulis, tahap lain cukup nomornya. */
+@media (max-width: 480px) {
+    .yn-steps { gap: var(--yn-space-1); }
+    .yn-steps li { flex: 0 0 auto; }
+    .yn-steps li:not(.is-current) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+}
+
+/* Timeline status pesanan */
+.yn-timeline { list-style: none; margin: 0; padding: 0; display: grid; }
+.yn-timeline li { position: relative; padding: 0 0 var(--yn-space-5) 40px; }
+.yn-timeline li::before { content: ""; position: absolute; left: 11px; top: 26px; bottom: 0; width: 2px; background: var(--yn-border); }
+.yn-timeline li:last-child::before { display: none; }
+.yn-timeline__dot { position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--yn-border-strong); background: var(--yn-surface); }
+.yn-timeline li.is-done .yn-timeline__dot { background: var(--yn-success); border-color: var(--yn-success); }
+.yn-timeline li.is-done::before { background: var(--yn-success); }
+.yn-timeline li.is-current .yn-timeline__dot { border-color: var(--yn-primary); box-shadow: 0 0 0 4px var(--yn-primary-soft); }
+.yn-timeline__title { font-weight: 700; }
+.yn-timeline__desc { font-size: var(--yn-text-sm); color: var(--yn-text-muted); }
+
+/* =========================================================================
+   UMPAN BALIK: alert, badge, modal, loading, empty & error state
+   ========================================================================= */
+.yn-alert { display: flex; gap: var(--yn-space-3); align-items: flex-start; padding: var(--yn-space-3) var(--yn-space-4); border-radius: var(--yn-radius); border: 1px solid; font-size: var(--yn-text-sm); }
+.yn-alert strong { display: block; font-size: var(--yn-text-base); }
+.yn-alert--info    { background: var(--yn-info-soft);    border-color: #c4d8f6; color: #123e80; }
+.yn-alert--success { background: var(--yn-success-soft); border-color: #b9e3cb; color: #0c5434; }
+.yn-alert--warning { background: var(--yn-warning-soft); border-color: #f3d58f; color: #6b4000; }
+.yn-alert--danger  { background: var(--yn-danger-soft);  border-color: #f4c1bc; color: #8a1b12; }
+
+.yn-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--yn-radius-pill); font-size: var(--yn-text-xs); font-weight: 700; line-height: 1.5; white-space: nowrap; }
+.yn-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.yn-badge--neutral { background: #eef1f5; color: #3d4a60; }
+.yn-badge--info    { background: var(--yn-info-soft);    color: var(--yn-info); }
+.yn-badge--success { background: var(--yn-success-soft); color: var(--yn-success); }
+.yn-badge--warning { background: var(--yn-warning-soft); color: var(--yn-warning); }
+.yn-badge--danger  { background: var(--yn-danger-soft);  color: var(--yn-danger); }
+.yn-badge--promo   { background: var(--yn-accent-soft);  color: var(--yn-accent); }
+
+.yn-modal { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: var(--yn-space-4); background: rgba(16,33,59,.5); }
+.yn-modal[hidden] { display: none; }
+.yn-modal__dialog { width: min(100%, 480px); max-height: calc(100dvh - 2 * var(--yn-space-4)); overflow: auto; background: var(--yn-surface); border-radius: var(--yn-radius-lg); box-shadow: var(--yn-shadow-lg); padding: var(--yn-space-5); }
+.yn-modal__actions { display: flex; gap: var(--yn-space-2); justify-content: flex-end; flex-wrap: wrap; margin-top: var(--yn-space-5); }
+@media (max-width: 480px) {
+    .yn-modal { place-items: end center; padding: 0; }
+    .yn-modal__dialog { width: 100%; border-radius: var(--yn-radius-lg) var(--yn-radius-lg) 0 0; }
+    .yn-modal__actions .yn-btn { flex: 1 1 100%; }
+}
+
+.yn-spinner { display: inline-block; width: 24px; height: 24px; border: 3px solid var(--yn-primary-soft); border-top-color: var(--yn-primary); border-radius: 50%; animation: yn-spin .7s linear infinite; }
+.yn-skeleton { background: linear-gradient(90deg, #eef1f5 25%, #f7f9fb 50%, #eef1f5 75%); background-size: 200% 100%; animation: yn-shimmer 1.2s infinite; border-radius: var(--yn-radius-sm); min-height: 14px; }
+
+.yn-state { display: grid; justify-items: center; gap: var(--yn-space-2); text-align: center; padding: var(--yn-space-7) var(--yn-space-4); }
+.yn-state__icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--yn-primary-soft); color: var(--yn-primary); font-size: 26px; font-weight: 800; }
+.yn-state--error .yn-state__icon { background: var(--yn-danger-soft); color: var(--yn-danger); }
+.yn-state__title { font-size: var(--yn-text-lg); font-weight: 800; margin: 0; }
+.yn-state__text { color: var(--yn-text-muted); max-width: 42ch; margin: 0; }
+.yn-state .yn-btn { margin-top: var(--yn-space-3); }
+
+/* Tabel yang tetap terbaca di layar kecil: di <640px berubah jadi kartu */
+.yn-table { width: 100%; border-collapse: collapse; font-size: var(--yn-text-sm); }
+.yn-table th { text-align: left; font-weight: 700; color: var(--yn-text-muted); padding: var(--yn-space-3); border-bottom: 1px solid var(--yn-border); }
+.yn-table td { padding: var(--yn-space-3); border-bottom: 1px solid var(--yn-border); }
+@media (max-width: 640px) {
+    .yn-table thead { display: none; }
+    .yn-table, .yn-table tbody, .yn-table tr, .yn-table td { display: block; width: 100%; }
+    .yn-table tr { border: 1px solid var(--yn-border); border-radius: var(--yn-radius); margin-bottom: var(--yn-space-3); padding: var(--yn-space-2) var(--yn-space-3); }
+    .yn-table td { display: flex; justify-content: space-between; gap: var(--yn-space-3); border: 0; padding: 6px 0; }
+    .yn-table td::before { content: attr(data-label); color: var(--yn-text-muted); font-weight: 600; }
+}
+
+/* ---- Grid utilitas ---- */
+.yn-grid { display: grid; gap: var(--yn-space-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.yn-stack { display: grid; gap: var(--yn-space-4); }
+.yn-row { display: flex; gap: var(--yn-space-3); flex-wrap: wrap; align-items: center; }
+
+@keyframes yn-spin { to { transform: rotate(360deg); } }
+@keyframes yn-shimmer { to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+    .yn-btn.is-loading::after, .yn-spinner, .yn-skeleton { animation-duration: 2.4s; }
+}
