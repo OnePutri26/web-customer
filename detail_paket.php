@@ -98,7 +98,8 @@ require __DIR__ . '/inc/header.php';
 
 
 <style>
-    .dp { --dp-ink: #0a1a33; --dp-brand: #1677ff; --dp-ok: #12b76a; --dp-line: #e3e9f2; --dp-paper: #f3f6fb; --dp-muted: #667085;
+    /* Warna mengikuti design system (fallback = nilai lama). */
+    .dp { --dp-ink: var(--yn-text, #0a1a33); --dp-brand: var(--yn-primary, #1677ff); --dp-ok: var(--yn-success, #12b76a); --dp-line: var(--yn-border, #e3e9f2); --dp-paper: var(--yn-surface-muted, #f3f6fb); --dp-muted: var(--yn-text-muted, #667085);
           container-type: inline-size; width: 100%; max-width: 980px; margin: 0 auto; font-family: inherit; color: #1d2939; }
     .dp *, .dp *::before, .dp *::after { box-sizing: border-box; }
     .dp a:focus-visible, .dp button:focus-visible { outline: 3px solid rgba(22,119,255,.45); outline-offset: 2px; }
@@ -166,8 +167,8 @@ require __DIR__ . '/inc/header.php';
               transition: transform .12s, background .15s, box-shadow .15s; }
     .dp-btn:hover { background: var(--dp-paper); }
     .dp-btn:active { transform: translateY(1px); }
-    .dp-btn.primary { background: var(--dp-brand); border-color: var(--dp-brand); color: #fff; box-shadow: 0 12px 22px -12px rgba(22,119,255,.75); }
-    .dp-btn.primary:hover { background: #0f67e6; }
+    .dp-btn.primary { background: var(--dp-brand); border-color: var(--dp-brand); color: #fff; box-shadow: none; }
+    .dp-btn.primary:hover { background: var(--yn-primary-hover, #0f67e6); }
     .dp-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     .dp-login { margin: 14px 0 0; text-align: center; font-size: 13.5px; color: var(--dp-muted); }
     .dp-login a { color: var(--dp-brand); font-weight: 700; text-decoration: none; }
