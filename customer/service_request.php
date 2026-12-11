@@ -3,6 +3,7 @@ session_start();
 
 require_once "../config/database.php";
 require_once "../config/auth.php";
+require_once __DIR__ . "/../app/helpers/csrf.php";
 
 requireRole('customer');
 
@@ -65,7 +66,11 @@ if (!isset($_SESSION['service_requests'])) {
 $success = '';
 $error = '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_ok()) {
+
+    $error = YESNET_CSRF_MESSAGE;
+
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $serviceType = trim($_POST['service_type'] ?? '');
     $priority = trim($_POST['priority'] ?? '');
@@ -132,7 +137,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'created_at' => date('Y-m-d H:i:s')
         ];
 
-        $success = "Permintaan layanan berhasil dikirim.";
+        /*
+         * Permintaan ini BELUM disimpan ke database (hanya di session), jadi
+         * tim YESNET tidak menerimanya. Pesan dibuat jujur sampai ada keputusan
+         * penyimpanan (lihat docs/AUDIT_REPORT.md, BUG-05).
+         */
+        $success = "Permintaan Anda sudah tercatat di halaman ini, tetapi belum "
+            . "otomatis diteruskan ke tim YESNET. Agar segera ditangani, kirim "
+            . "Laporan Gangguan atau hubungi Customer Care.";
 
         $_POST = [];
     }
@@ -565,11 +577,16 @@ $serviceIcons = [
                     <div>
 
                         <strong>
-                            Berhasil
+                            Permintaan tercatat
                         </strong>
 
                         <span>
                             <?= htmlspecialchars($success) ?>
+                        </span>
+
+                        <span style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+                            <a href="complaint_create.php">Buat Laporan Gangguan</a>
+                            <a href="chat.php">Hubungi Customer Care</a>
                         </span>
 
                     </div>
@@ -648,6 +665,7 @@ $serviceIcons = [
                             method="POST"
                             class="service-form"
                         >
+                            <?= csrf_field() ?>
 
 
                             <!-- SERVICE -->

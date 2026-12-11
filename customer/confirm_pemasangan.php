@@ -107,10 +107,9 @@ try {
 
 } catch (Throwable $e) {
 
-    die(
-        "Gagal mengambil data customer: " .
-        e($e->getMessage())
-    );
+    error_log('confirm_pemasangan customer: ' . $e->getMessage());
+    http_response_code(503);
+    die('Data pelanggan belum dapat dimuat. Silakan coba kembali beberapa saat lagi.');
 }
 
 /*
@@ -169,10 +168,9 @@ try {
 
 } catch (Throwable $e) {
 
-    die(
-        "Gagal mengambil data pemasangan: " .
-        e($e->getMessage())
-    );
+    error_log('confirm_pemasangan installation: ' . $e->getMessage());
+    http_response_code(503);
+    die('Data pemasangan belum dapat dimuat. Silakan coba kembali beberapa saat lagi.');
 }
 
 /*
@@ -486,9 +484,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             } catch (Throwable $e) {
 
-                $error =
-                    "Gagal mengonfirmasi pemasangan: " .
-                    $e->getMessage();
+                error_log('confirm_pemasangan confirm: ' . $e->getMessage());
+                $error = 'Konfirmasi pemasangan belum berhasil. Silakan coba kembali atau hubungi YESNET.';
             }
         }
     }

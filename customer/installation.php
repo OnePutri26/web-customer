@@ -4,14 +4,19 @@ session_start();
 
 require_once "../config/database.php";
 require_once "../config/auth.php";
+require_once __DIR__ . "/../app/helpers/csrf.php";
 
 requireCustomerInstallation($conn);
 
 $userId = $_SESSION['user_id'];
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header("Location: ../paket.php?mode=direct");
-    exit;
+    /*
+     * Tautan "Status Pemasangan" / "Lihat Pemasangan" membuka halaman ini
+     * lewat GET. Dulu selalu dilempar ke daftar paket; sekarang diarahkan ke
+     * halaman yang sesuai status pesanan (fungsi routing yang sama dengan login).
+     */
+    redirectCustomer($conn, (int) $userId);
 }
 
 $packageId = (int) ($_POST['package_id'] ?? 0);
@@ -32,7 +37,11 @@ if (!$package) {
     die("Paket tidak ditemukan.");
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_installation'])) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_installation']) && !csrf_ok()) {
+
+    $error = YESNET_CSRF_MESSAGE;
+
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_installation'])) {
 
     $nama = trim($_POST['nama'] ?? '');
     $noHp = trim($_POST['no_hp'] ?? '');
@@ -182,6 +191,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_installation']
         <?php endif; ?>
 
         <form method="POST">
+            <?= csrf_field() ?>
 
             <input
                 type="hidden"

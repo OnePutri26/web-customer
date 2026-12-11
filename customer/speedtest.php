@@ -11,7 +11,8 @@ declare(strict_types=1);
  */
 
 /* Ubah ke false setelah error ditemukan dan diperbaiki. */
-const SPEEDTEST_DEBUG = true;
+// Debug hanya aktif bila server men-set YESNET_DEBUG=1. JANGAN aktif di produksi.
+define('SPEEDTEST_DEBUG', getenv('YESNET_DEBUG') === '1');
 
 if (SPEEDTEST_DEBUG) {
     ini_set('display_errors', '1');
@@ -774,7 +775,7 @@ $engineVersion = $engineAvailable ? (int) filemtime($enginePath) : 1;
 
 document.addEventListener('DOMContentLoaded', () => {
     const engineAvailable = <?= $engineAvailable ? 'true' : 'false'; ?>;
-    const HISTORY_URL = 'speedtest-history.php';
+    const HISTORY_URL = 'speedtest_history.php'; // nama file yang benar (sebelumnya 404)
     const csrfToken = document.querySelector('meta[name="speedtest-csrf"]')?.content || '';
 
     const $ = (id) => document.getElementById(id);
