@@ -112,6 +112,35 @@ if (!function_exists('isCustomer')) {
     }
 }
 
+/*
+ * PELANGGAN DALAM ALUR BERLANGGANAN (belum login)
+ * ------------------------------------------------------------------------
+ * Alur: register.php (biodata) -> coverage.php -> coverage_hasil.php
+ *       -> paket.php -> detail_paket.php -> verifikasi.php -> pembayaran.php
+ *       -> login -> dashboard
+ *
+ * Setelah biodata disimpan, register.php mengisi $_SESSION['flow_user_id'].
+ * Pelanggan baru bisa melanjutkan alur sampai pembayaran tanpa login;
+ * login dilakukan setelah pembayaran. Customer yang sudah login tetap
+ * memakai $_SESSION['user_id'] seperti biasa.
+ */
+if (!function_exists('flowUserId')) {
+    function flowUserId(): int
+    {
+        if (isCustomer()) {
+            return (int) $_SESSION['user_id'];
+        }
+        return max(0, (int) ($_SESSION['flow_user_id'] ?? 0));
+    }
+}
+
+if (!function_exists('isFlowCustomer')) {
+    function isFlowCustomer(): bool
+    {
+        return flowUserId() > 0;
+    }
+}
+
 if (!function_exists('isAktif')) {
     function isAktif(?string $s): bool
     {
@@ -263,7 +292,8 @@ if (!function_exists('ynTableColumns')) {
 if (!function_exists('currentCustomer')) {
     function currentCustomer(mysqli $conn): ?array
     {
-        $uid = (int) ($_SESSION['user_id'] ?? 0);
+        /* Customer login, atau pelanggan baru yang masih dalam alur berlangganan. */
+        $uid = flowUserId();
 
         if ($uid <= 0) {
             return null;

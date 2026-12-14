@@ -62,8 +62,7 @@ function cov_hero(string $tone, string $title, string $sub): void
 }
 
 /* ALUR: biodata (register.php) -> coverage.php -> halaman ini -> paket.php */
-if (!isCustomer()) {
-    $_SESSION['yn_next'] = 'coverage.php';
+if (!isFlowCustomer()) {
     redirect('register.php');
 }
 

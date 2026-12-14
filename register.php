@@ -42,19 +42,22 @@ $conn->set_charset('utf8mb4');
 | 1. register.php (isi biodata)  2. coverage.php  3. coverage_hasil.php
 | 4. paket.php  5. detail_paket.php  6. verifikasi.php  7. pembayaran.php
 |
-| Customer yang sudah login tidak perlu mengisi biodata lagi:
-| langsung lanjut ke cek coverage.
+| 8. login -> dashboard (login dilakukan SETELAH pembayaran)
+|
+| Customer yang sudah login, atau pelanggan yang biodatanya sudah tersimpan
+| di sesi ini, tidak perlu mengisi biodata lagi: langsung ke cek coverage.
+| Data diri masih bisa diperbaiki di verifikasi.php.
 */
 if (
-    (int) ($_SESSION['user_id'] ?? 0) > 0
-    && strtolower(trim((string) ($_SESSION['role'] ?? ''))) === 'customer'
+    (
+        (int) ($_SESSION['user_id'] ?? 0) > 0
+        && strtolower(trim((string) ($_SESSION['role'] ?? ''))) === 'customer'
+    )
+    || (int) ($_SESSION['flow_user_id'] ?? 0) > 0
 ) {
     header('Location: coverage.php');
     exit;
 }
-
-/* Setelah daftar + login, customer diarahkan ke cek coverage (dibaca login.php). */
-$_SESSION['yn_next'] = 'coverage.php';
 
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
@@ -353,36 +356,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $conn->commit();
 
-            /* OTP TIDAK WAJIB: akun sudah aktif, langsung ke halaman login */
-
-            if (!$otpWajib) {
-                session_regenerate_id(true);
-                unset($_SESSION['csrf_register']);
-                $_SESSION['yn_next'] = 'coverage.php';
-                $_SESSION['login_success'] = 'Pendaftaran berhasil. CID kamu: ' . $customerCid . '. Silakan login.';
-                yn_redirect('login.php');
-            }
-
             /*
             |--------------------------------------------------------------------------
-            | LANJUT KE VERIFIKASI OTP (belum login)
+            | LANJUT KE CEK COVERAGE (belum login)
             |--------------------------------------------------------------------------
+            | Pelanggan baru tidak diarahkan ke login/dashboard di sini.
+            | flow_user_id membuat coverage -> paket -> verifikasi -> pembayaran
+            | mengenali pelanggan ini. Login (dan verifikasi OTP bila wajib)
+            | dilakukan setelah pembayaran.
             */
 
             session_regenerate_id(true);
             unset($_SESSION['csrf_register']);
-            $_SESSION['yn_next'] = 'coverage.php';
 
-            $_SESSION['otp_register'] = [
-                'user_id'     => $userId,
-                'customer_id' => $customerId,
-                'cid'         => $customerCid,
-                'paket_id'    => $paketId,
-                'started'     => time(),
-            ];
+            /* Data alur lama dibuang; paket yang dipilih sebelum daftar tetap diingat. */
+            unset($_SESSION['flow'], $_SESSION['coverage_request_id']);
+            if ($paketId > 0 && empty($_SESSION['pending_coverage_package_id'])) {
+                $_SESSION['pending_coverage_package_id'] = $paketId;
+            }
 
-            yn_flash('otp', 'Pendaftaran berhasil disimpan. Pilih metode verifikasi untuk mengaktifkan akun Anda.');
-            yn_redirect('verifikasi_otp.php');
+            $_SESSION['flow_user_id'] = $userId;
+            $_SESSION['nama'] = $nama;
+            $_SESSION['telephone'] = $telephoneNormal;
+
+            /* Disimpan untuk verifikasi OTP saat login nanti (jika OTP wajib). */
+            if ($otpWajib) {
+                $_SESSION['otp_register'] = [
+                    'user_id'     => $userId,
+                    'customer_id' => $customerId,
+                    'cid'         => $customerCid,
+                    'paket_id'    => $paketId,
+                    'started'     => time(),
+                ];
+            }
+
+            $_SESSION['login_success'] = 'Pendaftaran berhasil. CID kamu: ' . $customerCid
+                . '. Setelah pembayaran, silakan login untuk masuk ke dashboard.';
+
+            yn_redirect('coverage.php');
 
         } catch (Throwable $ex) {
 
@@ -473,11 +484,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </li>
                     <li style="--i:1">
                         <span class="num">2</span>
-                        <div><b>Verifikasi OTP</b><small>Kode 6 digit via email, WhatsApp, atau SMS.</small></div>
+                        <div><b>Cek coverage &amp; pilih paket</b><small>Tandai rumah di peta, lalu pilih paket internet.</small></div>
                     </li>
                     <li style="--i:2">
                         <span class="num">3</span>
-                        <div><b>Akun aktif</b><small>Login, lalu cek coverage dan pilih paket.</small></div>
+                        <div><b>Verifikasi &amp; pembayaran</b><small>Periksa data, bayar, lalu login ke dashboard.</small></div>
                     </li>
                 </ol>
 
@@ -499,14 +510,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="stepper" role="list" aria-label="Tahap pendaftaran">
                 <div class="st current" role="listitem" aria-current="step"><i>1</i><span>Data Akun</span></div>
                 <div class="bar" aria-hidden="true"></div>
-                <div class="st" role="listitem"><i>2</i><span>Verifikasi OTP</span></div>
+                <div class="st" role="listitem"><i>2</i><span>Coverage &amp; Paket</span></div>
                 <div class="bar" aria-hidden="true"></div>
-                <div class="st" role="listitem"><i>3</i><span>Selesai</span></div>
+                <div class="st" role="listitem"><i>3</i><span>Pembayaran</span></div>
             </div>
 
             <div class="auth-header">
                 <h2>Buat Akun Baru</h2>
-                <p>Lengkapi semua data berikut. Setelah mendaftar, akun perlu diverifikasi dengan kode OTP.</p>
+                <p>Lengkapi semua data berikut. Setelah itu Anda langsung cek coverage dan memilih paket. Login dilakukan setelah pembayaran.</p>
             </div>
 
             <div class="alert alert-danger" id="formError" role="alert" aria-live="assertive" <?= $error !== '' ? '' : 'hidden' ?>>
@@ -633,7 +644,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 <button type="submit" class="auth-btn" id="registerButton" data-loading-text="Menyimpan pendaftaran...">
                     <i class="bi bi-person-plus"></i>
-                    <span>Daftar &amp; Lanjut Verifikasi</span>
+                    <span>Simpan &amp; Lanjut Cek Coverage</span>
                 </button>
 
             </form>
@@ -664,7 +675,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <ol class="overlay-steps">
             <li data-text="Memeriksa kelengkapan data Anda...">Validasi data</li>
             <li data-text="Menyimpan akun pelanggan baru...">Menyimpan pendaftaran</li>
-            <li data-text="Menyiapkan halaman verifikasi OTP...">Menyiapkan verifikasi OTP</li>
+            <li data-text="Menyiapkan halaman cek coverage...">Menyiapkan cek coverage</li>
         </ol>
     </div>
 </div>

@@ -5,8 +5,7 @@ require_once __DIR__ . '/config/app.php';
  * ALUR: register.php -> coverage.php -> coverage_hasil.php -> paket.php
  *       -> detail_paket.php -> verifikasi.php (halaman ini) -> pembayaran.php
  */
-if (!isCustomer()) {
-    $_SESSION['yn_next'] = 'coverage.php';
+if (!isFlowCustomer()) {
     redirect('register.php');
 }
 if (!flow('tersedia') || trim((string) flow('alamat', '')) === '') {
@@ -380,7 +379,7 @@ if ($cssMissing) {
                 <a class="v-back" href="detail_paket.php?id=<?= (int) $p['id'] ?>">← Kembali ke detail paket</a>
 
                 <p class="v-back" style="margin-top:6px">
-                    Bukan data Anda? <a href="logout.php">Keluar</a> lalu masuk dengan akun yang benar.
+                    Bukan data Anda? <a href="logout.php">Keluar</a> lalu isi biodata kembali.
                 </p>
             </form>
             <script>

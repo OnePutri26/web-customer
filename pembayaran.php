@@ -307,7 +307,12 @@ function pembayaranExpireXenditInvoice(string $invoiceId): void
     }
 }
 
-if (!isCustomer()) {
+/*
+ * Customer yang sudah login, ATAU pelanggan baru yang masih dalam alur
+ * berlangganan (biodata -> coverage -> paket -> verifikasi -> pembayaran).
+ * Login dilakukan setelah pembayaran.
+ */
+if (!isFlowCustomer()) {
     redirect('login.php');
 }
 

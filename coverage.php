@@ -383,11 +383,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['odp'])) {
 |--------------------------------------------------------------------------
 | ALUR: biodata (register.php) wajib diisi sebelum cek coverage.
 |--------------------------------------------------------------------------
-| Belum login -> ke register.php. Setelah daftar & login, login.php
-| mengarahkan kembali ke sini lewat $_SESSION['yn_next'].
+| Belum isi biodata (dan belum login) -> ke register.php.
+| Setelah biodata disimpan, pelanggan langsung kembali ke sini tanpa login.
 */
-if (!function_exists('isCustomer') || !isCustomer()) {
-    $_SESSION['yn_next'] = 'coverage.php';
+if (!function_exists('isFlowCustomer') || !isFlowCustomer()) {
     if (function_exists('redirect')) {
         redirect('register.php');
     }

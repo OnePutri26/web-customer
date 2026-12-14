@@ -33,12 +33,11 @@ if (!paketBisaDibeli($p)) {
  * ALUR: register.php -> coverage.php -> coverage_hasil.php -> paket.php
  *       -> detail_paket.php -> verifikasi.php -> pembayaran.php
  *
- * Belum login: paket diingat, lalu isi biodata dulu. Setelah login dan cek
+ * Belum isi biodata: paket diingat, lalu isi biodata dulu. Setelah cek
  * coverage, coverage_hasil.php membuka kembali paket ini.
  */
-if (!isCustomer()) {
+if (!isFlowCustomer()) {
     $_SESSION['pending_coverage_package_id'] = (int) $p['id'];
-    $_SESSION['yn_next'] = 'coverage.php';
     redirect('register.php');
 }
 
