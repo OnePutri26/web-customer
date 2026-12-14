@@ -1,385 +1,225 @@
 <?php
+declare(strict_types=1);
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+/*
+|--------------------------------------------------------------------------
+| YESNET - PORTAL TEKNISI : BERANDA
+|--------------------------------------------------------------------------
+| File : teknisi/dashboard.php
+| Isi  : ringkasan tugas hari ini, instalasi aktif, gangguan, survei.
+| Aksi POST lama (start/complete/complaint_update/approve_expansion/
+| reject_expansion) tetap diterima di halaman ini.
+|--------------------------------------------------------------------------
+*/
+
+require_once __DIR__ . '/inc/init.php';
+require_once __DIR__ . '/inc/layout.php';
+
+tk_handle_post($conn, $technicianId, $namaTeknisi, 'dashboard.php');
+
+$loadError = '';
+$installations = [];
+$complaints = [];
+$surveys = [];
+
+try {
+    $installations = tk_installations($conn, $namaTeknisi);
+} catch (Throwable $e) {
+    error_log('[TEKNISI] Beranda instalasi: ' . $e->getMessage());
+    $loadError = 'Sebagian data belum bisa dimuat. Coba muat ulang halaman.';
+}
+try {
+    $complaints = tk_complaints($conn, $technicianId, 'active');
+} catch (Throwable $e) {
+    error_log('[TEKNISI] Beranda complaint: ' . $e->getMessage());
+    $loadError = 'Sebagian data belum bisa dimuat. Coba muat ulang halaman.';
+}
+try {
+    $surveys = tk_surveys_pending($conn);
+} catch (Throwable $e) {
+    error_log('[TEKNISI] Beranda survei: ' . $e->getMessage());
 }
 
-require_once __DIR__ . '/../config/app.php';
-require_once __DIR__ . '/../config/auth.php';
-require_once __DIR__ . '/../inc/complaint.php';
-requireRole('teknisi');
-
-$namaTeknisi = trim((string) ($_SESSION['nama'] ?? ''));
-if ($namaTeknisi === '') {
-    http_response_code(403);
-    exit('Data akun teknisi tidak lengkap.');
-}
-
-$error = '';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $pengajuanId = filter_input(INPUT_POST, 'id_pengajuan', FILTER_VALIDATE_INT);
-    $action = (string) ($_POST['action'] ?? '');
-    $coverageRequestId = filter_input(INPUT_POST, 'coverage_request_id', FILTER_VALIDATE_INT);
-    $surveyNote = trim((string) ($_POST['survey_note'] ?? ''));
-
-    if (!csrf_ok()) {
-        $error = 'Sesi kedaluwarsa. Muat ulang halaman lalu coba lagi.';
-    } elseif ($action === 'complaint_update') {
-        $complaintId = filter_input(INPUT_POST, 'complaint_id', FILTER_VALIDATE_INT);
-        $statusInput = $_POST['complaint_status'] ?? '';
-        $noteInput = $_POST['complaint_note'] ?? '';
-        $complaintStatus = is_string($statusInput) ? $statusInput : '';
-        $complaintNote = is_string($noteInput) ? trim($noteInput) : '';
-        $noteLength = preg_match_all('/./us', $complaintNote);
-        $technicianId = (int) $_SESSION['user_id'];
-
-        if (
-            !is_string($statusInput) || !is_string($noteInput)
-            || !$complaintId || $complaintId < 1
-            || !in_array($complaintStatus, ['in_progress', 'waiting_confirmation', 'resolved'], true)
-            || $noteLength === false || $noteLength > 2000
-        ) {
-            $error = 'Data penanganan laporan tidak valid.';
-        } else {
-            try {
-                $conn->begin_transaction();
-                $stmt = $conn->prepare("
-                    SELECT status
-                    FROM complaint
-                    WHERE id = ? AND assigned_user_id = ?
-                    LIMIT 1
-                    FOR UPDATE
-                ");
-                $stmt->bind_param('ii', $complaintId, $technicianId);
-                $stmt->execute();
-                $assignedComplaint = $stmt->get_result()->fetch_assoc();
-                $stmt->close();
-                if (!$assignedComplaint) {
-                    throw new InvalidArgumentException('Laporan tidak ditugaskan kepada akun Anda.');
-                }
-
-                $oldStatus = yesnetComplaintStatus((string) $assignedComplaint['status']);
-                $stmt = $conn->prepare('UPDATE complaint SET status = ? WHERE id = ? AND assigned_user_id = ?');
-                $stmt->bind_param('sii', $complaintStatus, $complaintId, $technicianId);
-                $stmt->execute();
-                $stmt->close();
-
-                $technicianName = trim((string) ($_SESSION['nama'] ?? 'Teknisi')) ?: 'Teknisi';
-                if ($oldStatus !== $complaintStatus) {
-                    yesnetComplaintAddHistory(
-                        $conn,
-                        $complaintId,
-                        $technicianId,
-                        $technicianName,
-                        $complaintStatus === 'resolved' ? 'resolved' : 'status_changed',
-                        $complaintStatus === 'resolved'
-                            ? 'Teknisi menyelesaikan laporan.'
-                            : 'Teknisi mengubah status menjadi ' . YESNET_COMPLAINT_STATUSES[$complaintStatus] . '.',
-                        $oldStatus,
-                        $complaintStatus
-                    );
-                }
-                if ($complaintNote !== '') {
-                    yesnetComplaintAddHistory(
-                        $conn,
-                        $complaintId,
-                        $technicianId,
-                        $technicianName,
-                        'note',
-                        $complaintNote
-                    );
-                }
-                $conn->commit();
-                header('Location: dashboard.php', true, 303);
-                exit;
-            } catch (InvalidArgumentException $e) {
-                try {
-                    $conn->rollback();
-                } catch (Throwable $rollbackError) {
-                    error_log('Technician complaint rollback failed: ' . $rollbackError->getMessage());
-                }
-                $error = $e->getMessage();
-            } catch (Throwable $e) {
-                try {
-                    $conn->rollback();
-                } catch (Throwable $rollbackError) {
-                    error_log('Technician complaint rollback failed: ' . $rollbackError->getMessage());
-                }
-                error_log('Technician complaint update failed: ' . $e->getMessage());
-                $error = 'Laporan gagal diperbarui. Pastikan laporan masih ditugaskan kepada Anda.';
-            }
-        }
-    } elseif (in_array($action, ['approve_expansion', 'reject_expansion'], true)) {
-        $surveyLength = preg_match_all('/./us', $surveyNote);
-        if (!$coverageRequestId || $surveyLength === false || $surveyLength > 500) {
-            $error = 'Data hasil survei tidak valid.';
-        } else {
-            $decision = $action === 'approve_expansion' ? 'disetujui' : 'ditolak';
-            try {
-                $technicianId = (int) $_SESSION['user_id'];
-                $stmt = $conn->prepare("
-                    UPDATE coverage_expansion_requests
-                    SET status = ?, catatan_teknisi = ?, surveyed_by = ?, surveyed_at = NOW()
-                    WHERE id = ? AND status = 'perlu_survei'
-                ");
-                $stmt->bind_param('ssii', $decision, $surveyNote, $technicianId, $coverageRequestId);
-                $stmt->execute();
-                $changed = $stmt->affected_rows;
-                $stmt->close();
-
-                if ($changed !== 1) {
-                    throw new RuntimeException('Coverage request is not waiting for a technician survey.');
-                }
-                header('Location: dashboard.php');
-                exit;
-            } catch (Throwable $e) {
-                error_log('Technician coverage survey update failed: ' . $e->getMessage());
-                $error = 'Keputusan survei gagal disimpan. Pastikan pengajuan masih berstatus survei.';
-            }
-        }
-    } elseif (!$pengajuanId || !in_array($action, ['start', 'complete'], true)) {
-        $error = 'Permintaan perubahan status tidak valid.';
-    } else {
-        try {
-            $conn->begin_transaction();
-            $stmt = $conn->prepare("
-                SELECT status
-                FROM instalasi
-                WHERE id_pengajuan = ? AND teknisi = ?
-                LIMIT 1
-                FOR UPDATE
-            ");
-            $stmt->bind_param('is', $pengajuanId, $namaTeknisi);
-            $stmt->execute();
-            $installation = $stmt->get_result()->fetch_assoc();
-            $stmt->close();
-
-            $expectedStatus = $action === 'start' ? 'dijadwalkan' : 'proses';
-            if (!$installation || $installation['status'] !== $expectedStatus) {
-                throw new RuntimeException('Installation is not assigned or cannot change from its current state.');
-            }
-
-            if ($action === 'start') {
-                $stmt = $conn->prepare("
-                    UPDATE instalasi SET status = 'proses'
-                    WHERE id_pengajuan = ? AND teknisi = ? AND status = 'dijadwalkan'
-                ");
-                $stmt->bind_param('is', $pengajuanId, $namaTeknisi);
-                $stmt->execute();
-                $stmt->close();
-            } else {
-                $stmt = $conn->prepare("
-                    UPDATE instalasi
-                    SET status = 'selesai', tanggal_pemasangan = NOW()
-                    WHERE id_pengajuan = ? AND teknisi = ? AND status = 'proses'
-                ");
-                $stmt->bind_param('is', $pengajuanId, $namaTeknisi);
-                $stmt->execute();
-                $stmt->close();
-
-                $stmt = $conn->prepare("
-                    UPDATE pengajuan_pemasangan
-                    SET status = 'installed'
-                    WHERE id = ?
-                ");
-                $stmt->bind_param('i', $pengajuanId);
-                $stmt->execute();
-                $stmt->close();
-            }
-
-            $conn->commit();
-            header('Location: dashboard.php');
-            exit;
-        } catch (Throwable $e) {
-            try {
-                $conn->rollback();
-            } catch (Throwable $rollbackError) {
-                error_log('Technician installation rollback failed: ' . $rollbackError->getMessage());
-            }
-            error_log('Technician installation update failed: ' . $e->getMessage());
-            $error = 'Status instalasi gagal diperbarui. Pastikan pekerjaan masih ditugaskan kepada Anda.';
-        }
+$active = array_values(array_filter($installations, fn ($j) => in_array($j['i_status'], ['dijadwalkan', 'proses'], true)));
+$today = array_values(array_filter($active, function ($j) {
+    if ($j['i_status'] === 'proses' || tk_is_today($j['i_tanggal_jadwal'])) {
+        return true;
     }
-}
+    /* jadwal yang sudah lewat tetapi belum dikerjakan ikut ditampilkan */
+    $ts = strtotime((string) $j['i_tanggal_jadwal']);
+    return $ts !== false && date('Y-m-d', $ts) < date('Y-m-d');
+}));
+$inProgress = array_values(array_filter($active, fn ($j) => $j['i_status'] === 'proses'));
+$doneThisMonth = count(array_filter($installations, function ($j) {
+    if ($j['i_status'] !== 'selesai') {
+        return false;
+    }
+    $ts = strtotime((string) ($j['i_tanggal_pemasangan'] ?: $j['i_tanggal_jadwal']));
+    return $ts !== false && date('Y-m', $ts) === date('Y-m');
+}));
 
-$stmt = $conn->prepare("
-    SELECT i.id_pengajuan, i.alamat, i.tanggal_jadwal, i.status, c.nama AS nama_pelanggan
-    FROM instalasi i
-    LEFT JOIN customers c ON c.id = i.id_customer
-    WHERE i.teknisi = ?
-    ORDER BY i.tanggal_jadwal DESC
-");
-$stmt->bind_param('s', $namaTeknisi);
-$stmt->execute();
-$installations = $stmt->get_result();
+/* Urutkan tugas hari ini: yang sedang dikerjakan dulu, lalu jam paling awal */
+usort($today, function ($a, $b) {
+    $pa = $a['i_status'] === 'proses' ? 0 : 1;
+    $pb = $b['i_status'] === 'proses' ? 0 : 1;
+    return $pa <=> $pb ?: strcmp((string) $a['i_tanggal_jadwal'], (string) $b['i_tanggal_jadwal']);
+});
 
-$coverageRequests = $conn->query("
-    SELECT id, nomor_pengajuan, nama, telepon, email, alamat, latitude, longitude,
-           catatan, status, created_at
-    FROM coverage_expansion_requests
-    WHERE status = 'perlu_survei'
-    ORDER BY created_at ASC
-");
+/* Jadwal mendatang (setelah hari ini) */
+$upcoming = array_values(array_filter($active, function ($j) {
+    $ts = strtotime((string) $j['i_tanggal_jadwal']);
+    return $j['i_status'] === 'dijadwalkan' && $ts !== false && date('Y-m-d', $ts) > date('Y-m-d');
+}));
+usort($upcoming, fn ($a, $b) => strcmp((string) $a['i_tanggal_jadwal'], (string) $b['i_tanggal_jadwal']));
 
-$technicianId = (int) $_SESSION['user_id'];
-$stmt = $conn->prepare("
-    SELECT c.id, c.complaint_code, c.category, c.subject, c.description, c.status,
-           cu.nama AS customer_name,
-           EXISTS(SELECT 1 FROM complaint_attachments a WHERE a.complaint_id = c.id) AS has_attachment
-    FROM complaint c
-    JOIN customers cu ON cu.id = c.id_customer
-    WHERE c.assigned_user_id = ?
-      AND c.status NOT IN ('resolved', 'rejected')
-    ORDER BY c.created_at ASC
-");
-$stmt->bind_param('i', $technicianId);
-$stmt->execute();
-$assignedComplaints = $stmt->get_result();
+$counts = [
+    'instalasi' => count($active),
+    'gangguan'  => count($complaints),
+    'survei'    => count($surveys),
+];
 
+$jam = (int) date('G');
+$sapaan = $jam < 11 ? 'Selamat pagi' : ($jam < 15 ? 'Selamat siang' : ($jam < 18 ? 'Selamat sore' : 'Selamat malam'));
+$hari = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'][(int) date('w')];
+
+tk_page_start('Beranda', 'dashboard', $hari . ', ' . tk_date(date('Y-m-d')), $counts);
 ?>
-<!DOCTYPE html>
-<html lang="id">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard Teknisi - YesNet</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-</head>
-<body>
-<main class="container py-4">
-    <header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-            <h1 class="h3 mb-1">Dashboard Teknisi</h1>
-            <p class="text-secondary mb-0">Halo, <?= e($namaTeknisi) ?></p>
-        </div>
-        <a href="../logout.php" class="btn btn-outline-secondary">Keluar</a>
-    </header>
 
-    <?php if ($error !== ''): ?>
-        <div class="alert alert-danger" role="alert"><?= e($error) ?></div>
-    <?php endif; ?>
-
-    <div class="table-responsive">
-        <table class="table table-striped table-bordered align-middle">
-            <thead><tr>
-                <th>Nomor Pengajuan</th><th>Pelanggan</th><th>Alamat</th><th>Jadwal</th><th>Status</th><th>Aksi</th>
-            </tr></thead>
-            <tbody>
-                <?php if ($installations->num_rows === 0): ?>
-                    <tr><td colspan="6" class="text-center">Belum ada instalasi yang ditugaskan kepada Anda.</td></tr>
-                <?php else: ?>
-                    <?php while ($installation = $installations->fetch_assoc()): ?>
-                        <tr>
-                            <td><?= (int) $installation['id_pengajuan'] ?></td>
-                            <td><?= e($installation['nama_pelanggan'] ?? '-') ?></td>
-                            <td><?= e($installation['alamat'] ?? '-') ?></td>
-                            <td><?= e($installation['tanggal_jadwal'] ?? '-') ?></td>
-                            <td><?= e($installation['status'] ?? '-') ?></td>
-                            <td>
-                                <?php if ($installation['status'] === 'dijadwalkan' || $installation['status'] === 'proses'): ?>
-                                    <form method="post">
-                                        <?= csrf_field() ?>
-                                        <input type="hidden" name="id_pengajuan" value="<?= (int) $installation['id_pengajuan'] ?>">
-                                        <?php if ($installation['status'] === 'dijadwalkan'): ?>
-                                            <input type="hidden" name="action" value="start">
-                                            <button class="btn btn-sm btn-primary" type="submit">Mulai</button>
-                                        <?php else: ?>
-                                            <input type="hidden" name="action" value="complete">
-                                            <button class="btn btn-sm btn-success" type="submit">Selesaikan</button>
-                                        <?php endif; ?>
-                                    </form>
-                                <?php else: ?>
-                                    <span class="text-secondary">Tidak ada aksi</span>
-                                <?php endif; ?>
-                            </td>
-                        </tr>
-                    <?php endwhile; ?>
-                <?php endif; ?>
-            </tbody>
-        </table>
+<section class="tk-hero">
+    <div>
+        <span class="tk-eyebrow"><?= e($sapaan) ?></span>
+        <h2><?= e($namaTeknisi) ?> 👋</h2>
+        <p>
+            <?php if (count($today) > 0): ?>
+                Ada <b><?= count($today) ?> pekerjaan</b> untuk hari ini. Semangat dan utamakan keselamatan kerja!
+            <?php else: ?>
+                Belum ada pekerjaan instalasi untuk hari ini. Cek laporan gangguan dan survei di bawah.
+            <?php endif; ?>
+        </p>
     </div>
+    <span class="tk-hero__art" aria-hidden="true"><i class="bi bi-tools"></i></span>
+</section>
 
-    <section class="mt-5">
-        <h2 class="h4 mb-3">Complaint yang Ditugaskan</h2>
-        <div class="table-responsive">
-            <table class="table table-striped table-bordered align-middle">
-                <thead><tr><th>Tiket</th><th>Pelanggan</th><th>Gangguan</th><th>Status</th><th>Perkembangan</th></tr></thead>
-                <tbody>
-                <?php if ($assignedComplaints->num_rows === 0): ?>
-                    <tr><td colspan="5" class="text-center">Belum ada complaint aktif yang ditugaskan kepada Anda.</td></tr>
-                <?php else: while ($assignedComplaint = $assignedComplaints->fetch_assoc()): ?>
-                    <?php $currentComplaintStatus = yesnetComplaintStatus((string) $assignedComplaint['status']); ?>
-                    <tr>
-                        <td><?= e($assignedComplaint['complaint_code']) ?></td>
-                        <td><?= e($assignedComplaint['customer_name']) ?></td>
-                        <td><strong><?= e($assignedComplaint['subject']) ?></strong><br><small><?= e(YESNET_COMPLAINT_CATEGORIES[$assignedComplaint['category']] ?? $assignedComplaint['category']) ?></small><br><?= e($assignedComplaint['description']) ?>
-                            <?php if ((int) $assignedComplaint['has_attachment'] === 1): ?><br><a href="complaint_attachment.php?id=<?= (int) $assignedComplaint['id'] ?>" target="_blank" rel="noopener">Lihat foto bukti</a><?php endif; ?>
-                        </td>
-                        <td><?= e(YESNET_COMPLAINT_STATUSES[$currentComplaintStatus]) ?></td>
-                        <td style="min-width:260px">
-                            <form method="post" class="d-grid gap-2">
-                                <?= csrf_field() ?>
-                                <input type="hidden" name="action" value="complaint_update">
-                                <input type="hidden" name="complaint_id" value="<?= (int) $assignedComplaint['id'] ?>">
-                                <select class="form-select form-select-sm" name="complaint_status" required>
-                                    <?php foreach (['in_progress', 'waiting_confirmation', 'resolved'] as $allowedComplaintStatus): ?>
-                                        <option value="<?= e($allowedComplaintStatus) ?>" <?= $currentComplaintStatus === $allowedComplaintStatus ? 'selected' : '' ?>><?= e(YESNET_COMPLAINT_STATUSES[$allowedComplaintStatus]) ?></option>
-                                    <?php endforeach; ?>
-                                </select>
-                                <textarea class="form-control form-control-sm" name="complaint_note" maxlength="2000" rows="2" placeholder="Catatan penanganan untuk pelanggan"></textarea>
-                                <button class="btn btn-sm btn-primary" type="submit">Simpan perkembangan</button>
-                            </form>
-                        </td>
-                    </tr>
-                <?php endwhile; endif; ?>
-                </tbody>
-            </table>
-        </div>
+<?php if ($loadError !== ''): ?>
+    <div class="tk-alert tk-alert--bad" role="alert"><i class="bi bi-exclamation-triangle-fill"></i><span><?= e($loadError) ?></span></div>
+<?php endif; ?>
+
+<section class="tk-stats" aria-label="Ringkasan tugas">
+    <a href="instalasi.php" class="tk-stat tk-stat--blue">
+        <span class="tk-stat__ic"><i class="bi bi-calendar-check"></i></span>
+        <b><?= count($today) ?></b><span>Tugas hari ini</span>
+    </a>
+    <a href="instalasi.php?tab=proses" class="tk-stat tk-stat--amber">
+        <span class="tk-stat__ic"><i class="bi bi-tools"></i></span>
+        <b><?= count($inProgress) ?></b><span>Sedang dikerjakan</span>
+    </a>
+    <a href="gangguan.php" class="tk-stat tk-stat--red">
+        <span class="tk-stat__ic"><i class="bi bi-exclamation-octagon"></i></span>
+        <b><?= count($complaints) ?></b><span>Gangguan aktif</span>
+    </a>
+    <a href="riwayat.php" class="tk-stat tk-stat--green">
+        <span class="tk-stat__ic"><i class="bi bi-patch-check"></i></span>
+        <b><?= $doneThisMonth ?></b><span>Selesai bulan ini</span>
+    </a>
+</section>
+
+<div class="tk-grid-2">
+    <section class="tk-card">
+        <header class="tk-card__head">
+            <h2><i class="bi bi-lightning-charge-fill"></i> Pekerjaan hari ini</h2>
+            <a href="instalasi.php" class="tk-link">Semua <i class="bi bi-chevron-right"></i></a>
+        </header>
+        <?php if ($today === []): ?>
+            <?php tk_empty('bi-cup-hot', 'Tidak ada jadwal hari ini', 'Jadwal pemasangan baru akan muncul di sini setelah ditugaskan admin.'); ?>
+        <?php else: ?>
+            <div class="tk-list">
+                <?php foreach ($today as $job) { tk_install_card($job, 'dashboard.php'); } ?>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($upcoming !== []): ?>
+            <h3 class="tk-subhead">Jadwal berikutnya</h3>
+            <ul class="tk-mini-list">
+                <?php foreach (array_slice($upcoming, 0, 4) as $job): ?>
+                    <li>
+                        <a href="instalasi_detail.php?id=<?= (int) $job['i_id_pengajuan'] ?>">
+                            <span class="tk-date-pill">
+                                <b><?= e(date('d', strtotime((string) $job['i_tanggal_jadwal']) ?: time())) ?></b>
+                                <small><?= e(['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][(int) date('n', strtotime((string) $job['i_tanggal_jadwal']) ?: time())]) ?></small>
+                            </span>
+                            <span class="tk-mini-list__txt">
+                                <strong><?= e($job['c_nama'] ?: 'Pelanggan') ?></strong>
+                                <small><?= e($job['alamat_view'] ?: '-') ?></small>
+                            </span>
+                            <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                        </a>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
     </section>
 
-    <section class="mt-5">
-        <h2 class="h4 mb-3">Survei Perluasan Jaringan</h2>
-        <div class="table-responsive">
-            <table class="table table-striped table-bordered align-middle">
-                <thead><tr>
-                    <th>Nomor</th><th>Customer</th><th>Kontak</th><th>Alamat / Lokasi</th><th>Catatan customer</th><th>Hasil survei</th>
-                </tr></thead>
-                <tbody>
-                <?php if ($coverageRequests->num_rows === 0): ?>
-                    <tr><td colspan="6" class="text-center">Belum ada pengajuan yang menunggu survei teknisi.</td></tr>
-                <?php else: ?>
-                    <?php while ($coverageRequest = $coverageRequests->fetch_assoc()): ?>
-                        <tr>
-                            <td><?= e($coverageRequest['nomor_pengajuan']) ?></td>
-                            <td><?= e($coverageRequest['nama']) ?></td>
-                            <td>
-                                <a href="tel:<?= e($coverageRequest['telepon']) ?>"><?= e($coverageRequest['telepon']) ?></a><br>
-                                <?= e($coverageRequest['email'] ?: '-') ?>
-                            </td>
-                            <td>
-                                <?= nl2br(e($coverageRequest['alamat'])) ?><br>
-                                <small>GPS: <?= e($coverageRequest['latitude'] ?? '-') ?>, <?= e($coverageRequest['longitude'] ?? '-') ?></small>
-                            </td>
-                            <td><?= e($coverageRequest['catatan'] ?: '-') ?></td>
-                            <td style="min-width:260px">
-                                <form method="post" class="d-grid gap-2">
-                                    <?= csrf_field() ?>
-                                    <input type="hidden" name="coverage_request_id" value="<?= (int) $coverageRequest['id'] ?>">
-                                    <textarea class="form-control" name="survey_note" maxlength="500" rows="2" placeholder="Catatan hasil survei (opsional)"></textarea>
-                                    <div class="d-flex gap-2">
-                                        <button class="btn btn-sm btn-success" type="submit" name="action" value="approve_expansion">Setujui</button>
-                                        <button class="btn btn-sm btn-outline-danger" type="submit" name="action" value="reject_expansion">Tolak</button>
-                                    </div>
-                                </form>
-                            </td>
-                        </tr>
-                    <?php endwhile; ?>
-                <?php endif; ?>
-                </tbody>
-            </table>
-        </div>
-    </section>
-</main>
-</body>
-</html>
+    <div class="tk-stack">
+        <section class="tk-card">
+            <header class="tk-card__head">
+                <h2><i class="bi bi-exclamation-octagon-fill"></i> Gangguan pelanggan</h2>
+                <a href="gangguan.php" class="tk-link">Semua <i class="bi bi-chevron-right"></i></a>
+            </header>
+            <?php if ($complaints === []): ?>
+                <?php tk_empty('bi-emoji-smile', 'Tidak ada gangguan aktif', 'Laporan gangguan yang ditugaskan admin akan muncul di sini.'); ?>
+            <?php else: ?>
+                <ul class="tk-mini-list">
+                    <?php foreach (array_slice($complaints, 0, 4) as $k): ?>
+                        <li>
+                            <a href="gangguan_detail.php?id=<?= (int) $k['k_id'] ?>">
+                                <span class="tk-mini-list__ic tk-tone--<?= e(TK_COMPLAINT_TONE[yesnetComplaintStatus((string) $k['k_status'])] ?? 'muted') ?>"><i class="bi bi-wrench-adjustable"></i></span>
+                                <span class="tk-mini-list__txt">
+                                    <strong><?= e($k['k_subject'] ?: 'Laporan gangguan') ?></strong>
+                                    <small><?= e($k['c_nama'] ?: '-') ?> · <?= e($k['k_complaint_code'] ?: '') ?></small>
+                                </span>
+                                <?= tk_complaint_badge((string) $k['k_status']) ?>
+                            </a>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+        </section>
+
+        <section class="tk-card">
+            <header class="tk-card__head">
+                <h2><i class="bi bi-geo-alt-fill"></i> Survei lokasi</h2>
+                <a href="survei.php" class="tk-link">Buka <i class="bi bi-chevron-right"></i></a>
+            </header>
+            <?php if ($surveys === []): ?>
+                <?php tk_empty('bi-map', 'Tidak ada survei menunggu', 'Pengajuan perluasan jaringan yang perlu dicek akan muncul di sini.'); ?>
+            <?php else: ?>
+                <ul class="tk-mini-list">
+                    <?php foreach (array_slice($surveys, 0, 3) as $s): ?>
+                        <li>
+                            <a href="survei.php#survei-<?= (int) $s['r_id'] ?>">
+                                <span class="tk-mini-list__ic tk-tone--info"><i class="bi bi-pin-map"></i></span>
+                                <span class="tk-mini-list__txt">
+                                    <strong><?= e($s['r_nama'] ?: '-') ?></strong>
+                                    <small><?= e($s['r_alamat'] ?: '-') ?></small>
+                                </span>
+                                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                            </a>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+        </section>
+
+        <section class="tk-card tk-card--tips">
+            <h2><i class="bi bi-shield-check"></i> Checklist sebelum berangkat</h2>
+            <ul class="tk-check">
+                <li>Hubungi pelanggan untuk konfirmasi jadwal</li>
+                <li>Bawa ONT/router, kabel drop core &amp; konektor</li>
+                <li>Gunakan APD saat naik tiang / tangga</li>
+                <li>Uji kecepatan bersama pelanggan setelah selesai</li>
+            </ul>
+        </section>
+    </div>
+</div>
+
+<?php tk_page_end(); ?>
