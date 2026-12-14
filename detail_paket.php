@@ -33,11 +33,10 @@ if (!paketBisaDibeli($p)) {
  * ALUR: register.php -> coverage.php -> coverage_hasil.php -> paket.php
  *       -> detail_paket.php -> verifikasi.php -> pembayaran.php
  *
- * Belum isi biodata: paket diingat, lalu isi biodata dulu. Setelah cek
- * coverage, coverage_hasil.php membuka kembali paket ini.
+ * Belum isi biodata -> register.php. Belum cek coverage -> coverage.php.
+ * Setelah coverage, pelanggan memilih paket di paket.php.
  */
 if (!isFlowCustomer()) {
-    $_SESSION['pending_coverage_package_id'] = (int) $p['id'];
     redirect('register.php');
 }
 
@@ -53,7 +52,6 @@ $subscriptionPromo = subscriptionPromoDetails(
 );
 
 if (empty(flow('tersedia'))) {
-    $_SESSION['pending_coverage_package_id'] = (int) $p['id'];
     if ($promoCode !== '') {
         $_SESSION['pending_coverage_promo_code'] = $promoCode;
     } else {

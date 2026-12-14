@@ -348,19 +348,18 @@ if ($request !== null && !empty($_SESSION['coverage_request_submitted'])) {
     $submissionNotice = 'Permintaan dengan alamat dan nomor WhatsApp tersebut sudah tercatat sebelumnya.';
 }
 
-$pendingPackageId = filter_var(
-    $_SESSION['pending_coverage_package_id'] ?? 0,
-    FILTER_VALIDATE_INT
-);
-if ($tersedia && $pendingPackageId > 0) {
-    $_SESSION['flow']['paket_id'] = $pendingPackageId;
+/*
+ * Hasil coverage selalu ditampilkan. Jika jaringan tersedia, pelanggan
+ * menekan "Pilih paket" lalu memilih sendiri di paket.php (tidak ada
+ * lompatan otomatis ke detail paket dari pilihan lama).
+ */
+unset($_SESSION['pending_coverage_package_id']);
+if ($tersedia) {
     $pendingPromoCode = trim((string) ($_SESSION['pending_coverage_promo_code'] ?? ''));
     if ($pendingPromoCode !== '' && array_key_exists($pendingPromoCode, subscriptionPromoPlans())) {
         $_SESSION['flow']['promo_code'] = $pendingPromoCode;
     }
-    unset($_SESSION['pending_coverage_package_id']);
     unset($_SESSION['pending_coverage_promo_code']);
-    redirect('detail_paket.php?id=' . $pendingPackageId);
 }
 
 $pageTitle = $serviceError ? 'Layanan Coverage Terganggu' : ($tersedia ? 'Jaringan Tersedia' : 'Jaringan Belum Tersedia');

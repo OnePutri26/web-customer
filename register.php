@@ -369,11 +369,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             session_regenerate_id(true);
             unset($_SESSION['csrf_register']);
 
-            /* Data alur lama dibuang; paket yang dipilih sebelum daftar tetap diingat. */
-            unset($_SESSION['flow'], $_SESSION['coverage_request_id']);
-            if ($paketId > 0 && empty($_SESSION['pending_coverage_package_id'])) {
-                $_SESSION['pending_coverage_package_id'] = $paketId;
-            }
+            /* Data alur lama dibuang: setelah biodata -> cek coverage -> pilih paket. */
+            unset(
+                $_SESSION['flow'],
+                $_SESSION['coverage_request_id'],
+                $_SESSION['pending_coverage_package_id']
+            );
 
             $_SESSION['flow_user_id'] = $userId;
             $_SESSION['nama'] = $nama;

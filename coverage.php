@@ -120,7 +120,7 @@ if (array_key_exists('paket', $_GET)) {
             http_response_code(404);
             exit('Paket yang dipilih tidak tersedia.');
         }
-        $_SESSION['pending_coverage_package_id'] = (int) $requestedPackageId;
+        /* Paket dari link lama tidak dipilih otomatis; pelanggan memilih ulang di paket.php. */
         if ($requestedPromoCode !== '') {
             $_SESSION['pending_coverage_promo_code'] = $requestedPromoCode;
         } else {
@@ -499,10 +499,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $h = covCekOdp($conn, $lat, $lng);
             unset($_SESSION['coverage_request_id']);
-            $pendingPackageId = filter_var(
-                $_SESSION['pending_coverage_package_id'] ?? 0,
-                FILTER_VALIDATE_INT
-            );
+
+            /* Setelah cek coverage pelanggan SELALU memilih paket sendiri di paket.php. */
+            unset($_SESSION['pending_coverage_package_id']);
 
             /*
              * Struktur session 'flow' dipertahankan, karena coverage_hasil.php,
@@ -528,9 +527,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'wilayah'        => covWilayah($lng),
                 'promo_code' => (string) ($_SESSION['pending_coverage_promo_code'] ?? ''),
             ];
-            if (!empty($h['tersedia']) && $pendingPackageId > 0) {
-                $_SESSION['flow']['paket_id'] = $pendingPackageId;
-            }
 
             if (function_exists('redirect')) {
                 redirect('coverage_hasil.php');
