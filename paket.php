@@ -111,7 +111,8 @@ function wilayahUntukUrl($wilayah): string
 ========================================================= */
 
 const PAKET_SERI = [
-    'yesfun'    => ['nama' => 'YES Fun',    'tagline' => 'Pas untuk browsing, chat & media sosial',      'perangkat' => '1–3 perangkat',  'icon' => 'bi-emoji-smile'],
+    'murahmeriah' => ['nama' => 'Murah Meriah', 'tagline' => 'Hemat untuk chat & browsing ringan',         'perangkat' => '1–2 perangkat',  'icon' => 'bi-piggy-bank'],
+    'yesfun'   => ['nama' => 'YES Fun',    'tagline' => 'Pas untuk browsing, chat & media sosial',      'perangkat' => '1–3 perangkat',  'icon' => 'bi-emoji-smile'],
     'yesplus'   => ['nama' => 'YES Plus',   'tagline' => 'Streaming HD lancar untuk keluarga kecil',     'perangkat' => '3–5 perangkat',  'icon' => 'bi-play-circle'],
     'yesmax'    => ['nama' => 'YES Max',    'tagline' => 'Streaming 4K, kerja & sekolah dari rumah',     'perangkat' => '5–8 perangkat',  'icon' => 'bi-tv'],
     'yespower'  => ['nama' => 'YES Power',  'tagline' => 'Gaming online & keluarga besar tanpa rebutan', 'perangkat' => '8–12 perangkat', 'icon' => 'bi-controller'],
@@ -151,10 +152,20 @@ function formatKecepatan(int $mbps): array
    PILIH WILAYAH
 ========================================================= */
 
-$wilayahDipilih = strtolower(trim((string)($_GET['wilayah'] ?? 'jakarta')));
+/*
+ * Wilayah default mengikuti hasil cek coverage (session flow 'wilayah').
+ * Jika belum cek coverage, default Jakarta.
+ */
+$wilayahCoverage = strtolower(trim((string)($_SESSION['flow']['wilayah'] ?? '')));
+if (!in_array($wilayahCoverage, ['jakarta', 'surabaya'], true)) {
+    $wilayahCoverage = '';
+}
+
+$wilayahInput = $_GET['wilayah'] ?? '';
+$wilayahDipilih = is_string($wilayahInput) ? strtolower(trim($wilayahInput)) : '';
 
 if (!in_array($wilayahDipilih, ['jakarta', 'surabaya'], true)) {
-    $wilayahDipilih = 'jakarta';
+    $wilayahDipilih = $wilayahCoverage !== '' ? $wilayahCoverage : 'jakarta';
 }
 
 $wilayahDb = $wilayahDipilih === 'jakarta' ? 'JAKARTA' : 'JATIM';
@@ -828,6 +839,7 @@ $totalPackages = count($packages);
         .package-card:nth-child(3) { animation-delay: .12s; }
         .package-card:nth-child(4) { animation-delay: .18s; }
         .package-card:nth-child(5) { animation-delay: .24s; }
+        .package-card:nth-child(6) { animation-delay: .30s; }
 
         @keyframes cardIn {
             from { opacity: 0; transform: translateY(18px); }
@@ -1246,6 +1258,14 @@ $totalPackages = count($packages);
             <strong><?= e($wilayahLabel) ?></strong>.
         </p>
 
+        <?php if ($wilayahCoverage !== '' && $wilayahCoverage !== $wilayahDipilih): ?>
+            <p class="region-hint">
+                Lokasi pemasangan Anda berada di wilayah
+                <strong><?= $wilayahCoverage === 'jakarta' ? 'Jakarta' : 'Surabaya' ?></strong>.
+                Paket wilayah lain tidak dapat dipesan untuk alamat tersebut.
+            </p>
+        <?php endif; ?>
+
     </div>
 
     <!-- INFORMASI COVERAGE -->
@@ -1336,7 +1356,7 @@ $totalPackages = count($packages);
                 </h2>
 
                 <p>
-                    Mulai dari YES Fun hingga paket tercepat. Pilih yang sesuai kebutuhan Anda.
+                    Mulai dari paket hemat hingga paket tercepat. Pilih yang sesuai kebutuhan Anda.
                 </p>
             </div>
 

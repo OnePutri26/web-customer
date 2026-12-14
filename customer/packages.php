@@ -244,6 +244,7 @@ const PACKAGE_REGIONS = [
  * Paket dengan nama lain di database TIDAK ditampilkan di katalog.
  */
 const PAKET_SERI = [
+    'murahmeriah' => 'Murah Meriah',
     'yesfun'    => 'YES Fun',
     'yesplus'   => 'YES Plus',
     'yesmax'    => 'YES Max',
@@ -253,7 +254,8 @@ const PAKET_SERI = [
 
 /** Keterangan tiap paket (sama dengan paket.php). */
 const PAKET_INFO = [
-    'yesfun'    => ['tagline' => 'Pas untuk browsing, chat & media sosial',      'perangkat' => '1–3 perangkat',  'icon' => 'bi-emoji-smile'],
+    'murahmeriah' => ['tagline' => 'Hemat untuk chat & browsing ringan',     'perangkat' => '1–2 perangkat',  'icon' => 'bi-piggy-bank'],
+    'yesfun'   => ['tagline' => 'Pas untuk browsing, chat & media sosial',      'perangkat' => '1–3 perangkat',  'icon' => 'bi-emoji-smile'],
     'yesplus'   => ['tagline' => 'Streaming HD lancar untuk keluarga kecil',     'perangkat' => '3–5 perangkat',  'icon' => 'bi-play-circle'],
     'yesmax'    => ['tagline' => 'Streaming 4K, kerja & sekolah dari rumah',     'perangkat' => '5–8 perangkat',  'icon' => 'bi-tv'],
     'yespower'  => ['tagline' => 'Gaming online & keluarga besar tanpa rebutan', 'perangkat' => '8–12 perangkat', 'icon' => 'bi-controller'],
@@ -631,7 +633,7 @@ if (!$paketTableReady) {
     }
 }
 
-/* Urutan tampil: YES Fun -> YES Plus -> YES Max -> YES Power -> YES Galaxy */
+/* Urutan tampil: Murah Meriah -> YES Fun -> YES Plus -> YES Max -> YES Power -> YES Galaxy */
 usort($packages, static function (array $a, array $b): int {
     return [$a['order'], $a['price'] ?? 0, $a['id']] <=> [$b['order'], $b['price'] ?? 0, $b['id']];
 });

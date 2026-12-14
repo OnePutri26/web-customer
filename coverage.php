@@ -379,10 +379,48 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['odp'])) {
     exit;
 }
 
+/*
+|--------------------------------------------------------------------------
+| ALUR: biodata (register.php) wajib diisi sebelum cek coverage.
+|--------------------------------------------------------------------------
+| Belum login -> ke register.php. Setelah daftar & login, login.php
+| mengarahkan kembali ke sini lewat $_SESSION['yn_next'].
+*/
+if (!function_exists('isCustomer') || !isCustomer()) {
+    $_SESSION['yn_next'] = 'coverage.php';
+    if (function_exists('redirect')) {
+        redirect('register.php');
+    }
+    header('Location: register.php');
+    exit;
+}
+
+/**
+ * Wilayah katalog dari titik rumah.
+ * Jakarta ~106,8° BT, Surabaya/Sidoarjo ~112,7° BT. Batas 110° BT.
+ */
+function covWilayah(?float $lng): string
+{
+    if ($lng === null) {
+        return '';
+    }
+    return $lng >= 110.0 ? 'surabaya' : 'jakarta';
+}
+
 $error = '';
 $serviceError = false;
 
 $alamat = trim((string) ($_GET['alamat'] ?? ''));
+
+/* Alamat awal: alamat pemasangan dari biodata (bisa diubah di form). */
+if ($alamat === '' && $_SERVER['REQUEST_METHOD'] !== 'POST' && function_exists('currentCustomer')) {
+    try {
+        $custCov = currentCustomer($conn);
+        $alamat = trim((string) ($custCov['alamat'] ?? ''));
+    } catch (Throwable $e) {
+        error_log('Coverage: gagal membaca alamat customer: ' . $e->getMessage());
+    }
+}
 
 $addressLength = static function (string $value): int {
     $length = preg_match_all('/./us', $value);
@@ -488,6 +526,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'terdekat_jarak' => $h['terdekat_jarak'] ?? null,
                 'radius_km'      => COV_RADIUS_KM,
                 'titik_sumber'   => $titikSumber,
+                'wilayah'        => covWilayah($lng),
                 'promo_code' => (string) ($_SESSION['pending_coverage_promo_code'] ?? ''),
             ];
             if (!empty($h['tersedia']) && $pendingPackageId > 0) {

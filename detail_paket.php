@@ -28,6 +28,20 @@ if (!$p) {
 if (!paketBisaDibeli($p)) {
     redirect('paket.php?mode=coverage');
 }
+
+/*
+ * ALUR: register.php -> coverage.php -> coverage_hasil.php -> paket.php
+ *       -> detail_paket.php -> verifikasi.php -> pembayaran.php
+ *
+ * Belum login: paket diingat, lalu isi biodata dulu. Setelah login dan cek
+ * coverage, coverage_hasil.php membuka kembali paket ini.
+ */
+if (!isCustomer()) {
+    $_SESSION['pending_coverage_package_id'] = (int) $p['id'];
+    $_SESSION['yn_next'] = 'coverage.php';
+    redirect('register.php');
+}
+
 $pricing = packagePriceDetails($p);
 $promoCode = trim((string) flow('promo_code', ''));
 if ($promoCode !== '' && !array_key_exists($promoCode, subscriptionPromoPlans())) {
@@ -47,6 +61,20 @@ if (empty(flow('tersedia'))) {
         unset($_SESSION['pending_coverage_promo_code']);
     }
     redirect('coverage.php');
+}
+
+/*
+ * Paket harus satu wilayah dengan lokasi pemasangan hasil coverage.
+ * Wilayah paket: JATIM/JAWA TIMUR/SURABAYA/KOTA SURABAYA/SIDOARJO = surabaya,
+ * JAKARTA/DKI JAKARTA = jakarta (sama dengan paket.php).
+ */
+$wilayahPaketRaw = strtoupper(trim((string) ($p['wilayah'] ?? '')));
+$wilayahPaket = in_array($wilayahPaketRaw, ['JATIM', 'JAWA TIMUR', 'SURABAYA', 'KOTA SURABAYA', 'SIDOARJO'], true)
+    ? 'surabaya'
+    : (in_array($wilayahPaketRaw, ['JAKARTA', 'DKI JAKARTA'], true) ? 'jakarta' : '');
+$wilayahCoverage = (string) flow('wilayah', '');
+if ($wilayahPaket !== '' && in_array($wilayahCoverage, ['surabaya', 'jakarta'], true) && $wilayahPaket !== $wilayahCoverage) {
+    redirect('paket.php?mode=coverage&wilayah=' . $wilayahCoverage . '#paket');
 }
 
 if ((int) flow('paket_id') !== (int) $p['id']) {
@@ -79,13 +107,13 @@ $screens = max(1, intdiv($speed, 5)); // perkiraan: ±5 Mbps per layar streaming
 $namaPaket = trim((string) preg_replace('/^Paket\s+/i', '', (string) $p['nama_paket']));
 $alamat = (string) flow('alamat');
 $deskripsi = trim((string) ($p['deskripsi'] ?? ''));
-$loggedIn = isCustomer();
-$ctaHref = $loggedIn ? 'verifikasi.php' : 'register.php?paket_id=' . (int) $p['id'];
-$ctaText = $loggedIn ? 'Lanjut verifikasi data' : 'Lanjut daftar customer';
+/* Customer sudah login (dicek di atas): langkah berikutnya verifikasi data. */
+$ctaHref = 'verifikasi.php';
+$ctaText = 'Lanjut verifikasi data';
 
 
 $pageTitle = 'Detail Paket';
-$step = 1;
+$step = 4;
 
 /*
  * Halaman detail paket membutuhkan ruang lebih lebar
@@ -299,15 +327,11 @@ require __DIR__ . '/inc/header.php';
                     <?= e($ctaText) ?>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
                 </a>
-                <a class="dp-btn" href="paket.php?mode=coverage">Ganti paket</a>
+                <a class="dp-btn" href="paket.php?mode=coverage<?= in_array($wilayahCoverage, ['surabaya', 'jakarta'], true) ? '&amp;wilayah=' . e($wilayahCoverage) : '' ?>#paket">Ganti paket</a>
             </div>
 
-            <?php if (!$loggedIn): ?>
-                <p class="dp-login">Sudah punya akun? <a href="login.php">Login customer</a></p>
-            <?php endif; ?>
-
             <ol class="dp-next" aria-label="Langkah berikutnya">
-                <li><span><b><?= $loggedIn ? 'Verifikasi data' : 'Daftar akun' ?></b><br>Lengkapi data diri untuk pemasangan.</span></li>
+                <li><span><b>Verifikasi data</b><br>Periksa kembali data diri dan alamat pemasangan.</span></li>
                 <li><span><b>Pembayaran</b><br>Bayar tagihan pertama secara online.</span></li>
                 <li><span><b>Pemasangan</b><br>Tim YesNet memasang jaringan di alamat Anda.</span></li>
             </ol>

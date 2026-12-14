@@ -61,10 +61,30 @@ function cov_hero(string $tone, string $title, string $sub): void
     <?php
 }
 
+/* ALUR: biodata (register.php) -> coverage.php -> halaman ini -> paket.php */
+if (!isCustomer()) {
+    $_SESSION['yn_next'] = 'coverage.php';
+    redirect('register.php');
+}
+
 $flow = isset($_SESSION['flow']) && is_array($_SESSION['flow']) ? $_SESSION['flow'] : [];
 $alamat = trim((string) ($flow['alamat'] ?? ''));
 if ($alamat === '') {
     redirect(COV_FORM_URL);
+}
+
+/* Katalog paket langsung dibuka di wilayah hasil coverage (surabaya / jakarta). */
+$covWilayah = (string) ($flow['wilayah'] ?? '');
+$paketUrl = COV_PAKET_URL
+    . (in_array($covWilayah, ['surabaya', 'jakarta'], true) ? '&wilayah=' . $covWilayah : '')
+    . '#paket';
+
+/* Data kontak diambil dari biodata customer yang login. */
+$covCust = null;
+try {
+    $covCust = currentCustomer($conn);
+} catch (Throwable $e) {
+    error_log('Coverage hasil: gagal membaca customer: ' . $e->getMessage());
 }
 
 $tersedia = !empty($flow['tersedia']);
@@ -83,8 +103,8 @@ $radiusKm = isset($flow['radius_km']) && is_numeric($flow['radius_km']) ? (float
 
 $errors = [];
 $old = [
-    'nama' => trim((string) ($_SESSION['nama'] ?? '')),
-    'telepon' => trim((string) ($_SESSION['telephone'] ?? '')),
+    'nama' => trim((string) ($covCust['nama'] ?? $_SESSION['nama'] ?? '')),
+    'telepon' => trim((string) ($covCust['telephone'] ?? $_SESSION['telephone'] ?? '')),
     'alamat' => $alamat,
     'kelurahan' => '',
     'kecamatan' => '',
@@ -650,7 +670,7 @@ $requestTone = $isRejected ? 'warn' : ($stage === 3 ? 'ok' : 'wait');
                     </dl>
                 <?php endif; ?>
                 <div class="cv-actions">
-                    <a class="cv-btn primary" href="<?= cov_h(COV_PAKET_URL) ?>">Pilih paket</a>
+                    <a class="cv-btn primary" href="<?= cov_h($paketUrl) ?>">Pilih paket</a>
                     <a class="cv-btn" href="<?= cov_h(COV_FORM_URL) ?>">Cek alamat lain</a>
                 </div>
             </div>
@@ -701,7 +721,7 @@ $requestTone = $isRejected ? 'warn' : ($stage === 3 ? 'ok' : 'wait');
 
                 <div class="cv-actions">
                     <?php if (!empty($request['network_available'])): ?>
-                        <a class="cv-btn primary" href="<?= cov_h(COV_PAKET_URL) ?>">Pilih paket</a>
+                        <a class="cv-btn primary" href="<?= cov_h($paketUrl) ?>">Pilih paket</a>
                         <a class="cv-btn" href="<?= cov_h(COV_FORM_URL) ?>">Cek alamat lain</a>
                     <?php else: ?>
                         <a class="cv-btn primary" href="<?= cov_h(COV_FORM_URL) ?>">Cek alamat lain</a>

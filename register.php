@@ -35,6 +35,27 @@ if (!isset($conn) || !($conn instanceof mysqli)) {
 
 $conn->set_charset('utf8mb4');
 
+/*
+|--------------------------------------------------------------------------
+| ALUR BERLANGGANAN
+|--------------------------------------------------------------------------
+| 1. register.php (isi biodata)  2. coverage.php  3. coverage_hasil.php
+| 4. paket.php  5. detail_paket.php  6. verifikasi.php  7. pembayaran.php
+|
+| Customer yang sudah login tidak perlu mengisi biodata lagi:
+| langsung lanjut ke cek coverage.
+*/
+if (
+    (int) ($_SESSION['user_id'] ?? 0) > 0
+    && strtolower(trim((string) ($_SESSION['role'] ?? ''))) === 'customer'
+) {
+    header('Location: coverage.php');
+    exit;
+}
+
+/* Setelah daftar + login, customer diarahkan ke cek coverage (dibaca login.php). */
+$_SESSION['yn_next'] = 'coverage.php';
+
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
 
@@ -337,6 +358,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$otpWajib) {
                 session_regenerate_id(true);
                 unset($_SESSION['csrf_register']);
+                $_SESSION['yn_next'] = 'coverage.php';
                 $_SESSION['login_success'] = 'Pendaftaran berhasil. CID kamu: ' . $customerCid . '. Silakan login.';
                 yn_redirect('login.php');
             }
@@ -349,6 +371,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             session_regenerate_id(true);
             unset($_SESSION['csrf_register']);
+            $_SESSION['yn_next'] = 'coverage.php';
 
             $_SESSION['otp_register'] = [
                 'user_id'     => $userId,
@@ -454,7 +477,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </li>
                     <li style="--i:2">
                         <span class="num">3</span>
-                        <div><b>Akun aktif</b><small>Login dan lanjutkan pilih paket.</small></div>
+                        <div><b>Akun aktif</b><small>Login, lalu cek coverage dan pilih paket.</small></div>
                     </li>
                 </ol>
 

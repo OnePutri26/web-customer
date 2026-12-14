@@ -3,18 +3,41 @@
 $pageTitle = $pageTitle ?? 'YESNET';
 $pageDescription = $pageDescription
     ?? 'Layanan internet fiber YESNET: cek jangkauan, pilih paket, dan pantau pesanan Anda.';
-$step = isset($step) ? (int) $step : null;
 $narrow = $narrow ?? false;
 $noindex = $noindex ?? true;
 
+/*
+ * ALUR BERLANGGANAN (7 langkah):
+ * register.php -> coverage.php -> coverage_hasil.php -> paket.php
+ * -> detail_paket.php -> verifikasi.php -> pembayaran.php
+ */
 $stepLabel = [
-    'Coverage',
-    'Paket',
-    'Daftar & Verifikasi',
-    'Order & Bayar',
-    'Instalasi',
-    'Aktif',
+    'Biodata',
+    'Cek Coverage',
+    'Hasil Coverage',
+    'Pilih Paket',
+    'Detail Paket',
+    'Verifikasi',
+    'Pembayaran',
 ];
+
+/*
+ * Langkah ditentukan dari nama file, sehingga nomor $step lama di halaman
+ * (mis. pembayaran.php masih $step = 3) tidak membuat penanda salah.
+ * Halaman di luar alur ini tidak menampilkan penanda langkah.
+ */
+$stepByScript = [
+    'register.php'          => 0,
+    'coverage.php'          => 1,
+    'coverage_hasil.php'    => 2,
+    'paket.php'             => 3,
+    'detail_paket.php'      => 4,
+    'verifikasi.php'        => 5,
+    'pembayaran.php'        => 6,
+    'hasil_pembayaran.php'  => 6,
+];
+$stepScript = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+$step = $stepByScript[$stepScript] ?? null;
 
 /* Versi aset untuk mencegah cache lama (file dicari relatif ke folder root). */
 $ynAsset = static function (string $relative): ?string {
@@ -31,7 +54,8 @@ $cssDesign = $ynAsset('assets/css/design-system.css');
 $cssFlow = $ynAsset('assets/css/flow.css');
 
 $homeUrl = 'index.php';
-$coverageUrl = 'biodata.php?next=coverage';
+/* Cek coverage: coverage.php sendiri mengarahkan ke register.php jika belum login. */
+$coverageUrl = 'coverage.php';
 $packageUrl = 'paket.php?mode=direct';
 $loginUrl = 'login.php';
 $statusUrl = 'redirect.php';
