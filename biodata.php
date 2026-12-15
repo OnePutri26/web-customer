@@ -1,18 +1,42 @@
 <?php
 /*
- * biodata.php - Langkah 2 & 3 alur pendaftaran YesNet
- *   Landing -> [Biodata -> Data tersimpan (status: lead)] -> Cek Coverage -> Hasil -> Order
+ * biodata.php - Langkah 1 alur berlangganan YesNet
+ *   [Biodata + buat akun] -> Cek Coverage -> Hasil Coverage -> Pilih Paket
+ *   -> Detail Paket -> Verifikasi -> Pembayaran -> Login -> Dashboard
+ *
+ * Biodata disimpan ke `calon_pelanggan` DAN sekaligus dibuat akun pelanggan
+ * (tabel users + customers), sehingga pelanggan bisa lanjut sampai pembayaran
+ * tanpa login. Username & password dipakai untuk login setelah pembayaran.
  *
  * Opsional dari landing: biodata.php?paket=ID&wilayah=jakarta|surabaya
  * Data disimpan ke tabel `calon_pelanggan` (lihat calon_pelanggan.sql). ID lead disimpan
  * di $_SESSION['bd_lead_id'] supaya coverage.php bisa memperbarui statusnya.
  */
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+/* Helper akun (OTP, nomor telepon, password, CID) yang sama dengan register.php.
+   Dimuat SEBELUM config/app.php agar tidak ada fungsi yang dobel. */
+foreach (['database.php', 'otp.php', 'cid.php'] as $cfgPart) {
+    if (is_file(__DIR__ . '/config/' . $cfgPart)) {
+        require_once __DIR__ . '/config/' . $cfgPart;
+    }
+}
 $cfgFile = __DIR__ . '/config/app.php';
 if (is_file($cfgFile)) {
     require_once $cfgFile;
 }
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+
+/* Sudah punya akun dalam alur ini / sudah login sebagai customer: langsung cek coverage. */
+if (
+    $_SERVER['REQUEST_METHOD'] !== 'POST'
+    && !isset($_GET['sukses'])
+    && function_exists('isFlowCustomer')
+    && isFlowCustomer()
+) {
+    header('Location: coverage.php');
+    exit;
 }
 
 if (!function_exists('appUrl')) {
@@ -103,6 +127,48 @@ function bdDetectRegion(string $kota, string $prov): string
     return '';
 }
 
+/* 62812... -> 0812... (format yang dipakai tabel users/customers) */
+function bdPhoneAccount(string $wa62): string
+{
+    if (function_exists('yn_normalize_phone')) {
+        $n = (string) yn_normalize_phone(bdPhoneDisplay($wa62));
+        if ($n !== '') return $n;
+    }
+    return bdPhoneDisplay($wa62);
+}
+
+function bdPhoneVariants(string $phone0): array
+{
+    if (function_exists('yn_phone_variants')) {
+        return array_values(yn_phone_variants($phone0));
+    }
+    $tail = ltrim($phone0, '0');
+    return [$phone0, '62' . $tail, '+62' . $tail];
+}
+
+function bdPasswordError(string $pw, string $confirm): string
+{
+    if (function_exists('yn_password_error')) {
+        return (string) yn_password_error($pw, $confirm);
+    }
+    if (strlen($pw) < 8 || strlen($pw) > 72 || !preg_match('/[A-Za-z]/', $pw) || !preg_match('/[0-9]/', $pw)) {
+        return 'Password minimal 8 karakter dengan kombinasi huruf dan angka.';
+    }
+    return $pw === $confirm ? '' : 'Konfirmasi password tidak sama.';
+}
+
+/* Id user pemilik data (0 jika belum dipakai). */
+function bdFindUser(mysqli $conn, string $sql, array $values): int
+{
+    $st = $conn->prepare($sql);
+    $st->bind_param(str_repeat('s', count($values)), ...$values);
+    $st->execute();
+    $st->bind_result($id);
+    $found = $st->fetch() ? (int) $id : 0;
+    $st->close();
+    return $found;
+}
+
 function bdPaket(?mysqli $conn, int $id, string $promoCode = ''): ?array
 {
     if (!$conn || $id <= 0) return null;
@@ -168,7 +234,9 @@ if ($promoCode !== '' && $paketId <= 0) {
 
 /* ---------- Proses form ---------- */
 $old = ['nama' => '', 'whatsapp' => '', 'email' => '', 'provinsi' => '', 'kota' => '', 'kecamatan' => '',
-        'kelurahan' => '', 'alamat' => '', 'koordinat' => '', 'setuju' => ''];
+        'kelurahan' => '', 'alamat' => '', 'koordinat' => '', 'setuju' => '',
+        'username' => '', 'nik' => ''];
+$pwMin = defined('PASSWORD_MIN_LENGTH') ? (int) PASSWORD_MIN_LENGTH : 8;
 $errors = [];
 $formError = '';
 
@@ -195,9 +263,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($old['whatsapp'] === '') $errors['whatsapp'] = 'Nomor WhatsApp wajib diisi.';
         elseif (!preg_match('/^628\d{7,12}$/', $wa)) $errors['whatsapp'] = 'Gunakan nomor WhatsApp yang valid, contoh 081234567890.';
 
-        if ($old['email'] !== '' && (!filter_var($old['email'], FILTER_VALIDATE_EMAIL) || mb_strlen($old['email']) > 150)) {
+        $old['email'] = strtolower($old['email']);
+        if ($old['email'] === '') $errors['email'] = 'Email wajib diisi.';
+        elseif (!filter_var($old['email'], FILTER_VALIDATE_EMAIL) || mb_strlen($old['email']) > 120) {
             $errors['email'] = 'Format email tidak valid.';
         }
+
+        /* Data akun (dipakai untuk login setelah pembayaran) */
+        if (!preg_match('/^[a-zA-Z0-9._-]{4,50}$/', $old['username'])) {
+            $errors['username'] = 'Username 4-50 karakter: huruf, angka, titik, minus, atau garis bawah.';
+        }
+        $old['nik'] = preg_replace('/\D/', '', $old['nik']) ?? '';
+        if (!preg_match('/^[0-9]{16}$/', $old['nik'])) $errors['nik'] = 'NIK wajib 16 digit angka.';
+        $pw = (string) ($_POST['password'] ?? '');
+        $pwConfirm = (string) ($_POST['password_confirm'] ?? '');
+        if (($pwErr = bdPasswordError($pw, $pwConfirm)) !== '') $errors['password'] = $pwErr;
 
         foreach (['provinsi' => 'provinsi', 'kota' => 'kota/kabupaten', 'kecamatan' => 'kecamatan', 'kelurahan' => 'kelurahan'] as $k => $lbl) {
             if ($old[$k] === '') $errors[$k] = 'Pilih ' . $lbl . '.';
@@ -222,12 +302,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($old['setuju'] === '') $errors['setuju'] = 'Anda perlu menyetujui kebijakan privasi untuk melanjutkan.';
 
-        if (!$errors) {
+        if (!$errors && $dbConn) {
+            try {
+                if (function_exists('otp_ensure_table')) otp_ensure_table($dbConn);
+                $phoneAcc = bdPhoneAccount($wa);
+                $checks = [
+                    ['SELECT id FROM users WHERE username = ? LIMIT 1', [$old['username']], 'username', 'Username sudah digunakan.'],
+                    ['SELECT id FROM users WHERE email = ? LIMIT 1', [$old['email']], 'email', 'Email sudah terdaftar.'],
+                    ['SELECT user_id FROM customers WHERE nik = ? LIMIT 1', [$old['nik']], 'nik', 'NIK sudah terdaftar.'],
+                    ['SELECT id FROM users WHERE telephone IN (?, ?, ?) LIMIT 1', bdPhoneVariants($phoneAcc), 'whatsapp', 'Nomor WhatsApp sudah terdaftar.'],
+                ];
+                foreach ($checks as [$sql, $vals, $field, $msg]) {
+                    if (bdFindUser($dbConn, $sql, $vals) > 0) {
+                        $errors[$field] = $msg . ' Jika ini akun Anda, silakan login.';
+                    }
+                }
+            } catch (Throwable $ex) {
+                error_log('Biodata cek akun: ' . $ex->getMessage());
+                $formError = 'Gagal memeriksa data. Silakan coba lagi.';
+            }
+        }
+
+        if (!$errors && $formError === '') {
             if (!$dbConn) {
                 $formError = 'Layanan penyimpanan sedang tidak tersedia. Silakan coba lagi nanti atau hubungi kami lewat WhatsApp.';
             } else {
+                $txOpen = false;
                 try {
                     bdEnsureTable($dbConn);
+                    $dbConn->begin_transaction();
+                    $txOpen = true;
 
                     $ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
                     $ua = mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
@@ -262,7 +366,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $st->close();
                     }
 
+                    /* ---- Buat akun pelanggan (users + customers), sama seperti register.php ---- */
+                    $otpWajib = function_exists('otp_required') && otp_required();
+                    $statusUser = function_exists('otp_config')
+                        ? (int) otp_config()[$otpWajib ? 'status_pending' : 'status_active']
+                        : 1;
+                    $username = $old['username'];
+                    $emailAcc = $old['email'];
+                    $nik = $old['nik'];
+                    $alamatAkun = implode(', ', array_filter([$alamat, $kel, $kec, $kota, $prov]));
+                    $hash = password_hash($pw, PASSWORD_DEFAULT);
+                    $role = 'customer';
+
+                    $st = $dbConn->prepare('INSERT INTO users (username, nama, email, telephone, password, role, status) VALUES (?, ?, ?, ?, ?, ?, ?)');
+                    $st->bind_param('ssssssi', $username, $nama, $emailAcc, $phoneAcc, $hash, $role, $statusUser);
+                    $st->execute();
+                    $userId = (int) $dbConn->insert_id;
+                    $st->close();
+                    if ($userId <= 0) throw new RuntimeException('Gagal mendapatkan ID user.');
+
+                    $statusLangganan = 'belum_berlangganan';
+                    $st = $dbConn->prepare('INSERT INTO customers (user_id, paket_id, nama, telephone, email, nik, alamat, status_langganan) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)');
+                    $st->bind_param('issssss', $userId, $nama, $phoneAcc, $emailAcc, $nik, $alamatAkun, $statusLangganan);
+                    $st->execute();
+                    $customerId = (int) $dbConn->insert_id;
+                    $st->close();
+                    if ($customerId <= 0) throw new RuntimeException('Gagal mendapatkan ID customer.');
+
+                    $customerCid = function_exists('yn_cid_issue') ? (string) yn_cid_issue($dbConn, $customerId, 'registrasi') : '';
+                    if ($otpWajib && function_exists('otp_mark_registration')) {
+                        otp_mark_registration($dbConn, $userId);
+                    }
+
+                    $st = $dbConn->prepare('UPDATE calon_pelanggan SET user_id = ? WHERE id = ?');
+                    $st->bind_param('ii', $userId, $leadId);
+                    $st->execute();
+                    $st->close();
+
+                    $dbConn->commit();
+                    $txOpen = false;
+
                     session_regenerate_id(true);
+
+                    /* Alur baru: pelanggan dikenali tanpa login sampai pembayaran selesai. */
+                    unset($_SESSION['flow'], $_SESSION['pending_coverage_package_id'], $_SESSION['coverage_request_id']);
+                    $_SESSION['flow_user_id'] = $userId;
+                    $_SESSION['bd_username'] = $username;
+                    $_SESSION['bd_cid'] = $customerCid;
+                    if ($otpWajib) {
+                        $_SESSION['otp_register'] = [
+                            'user_id' => $userId, 'customer_id' => $customerId,
+                            'cid' => $customerCid, 'paket_id' => 0, 'started' => time(),
+                        ];
+                    }
+                    $_SESSION['login_success'] = 'Pendaftaran berhasil' . ($customerCid !== '' ? '. CID kamu: ' . $customerCid : '')
+                        . '. Silakan login dengan username dan password Anda.';
+
                     $_SESSION['bd_lead_id'] = (int)$leadId;
                     if ($promoCode !== '') {
                         $_SESSION['bd_promo_code'] = $promoCode;
@@ -274,8 +433,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header('Location: ' . $selfUrl . '?sukses=1');
                     exit;
                 } catch (Throwable $ex) {
+                    if ($txOpen) {
+                        try { $dbConn->rollback(); } catch (Throwable $rb) { error_log('Biodata rollback: ' . $rb->getMessage()); }
+                    }
                     error_log('Biodata simpan: ' . $ex->getMessage());
-                    $formError = 'Data belum berhasil disimpan. Silakan coba lagi beberapa saat lagi.';
+                    $formError = ($ex instanceof mysqli_sql_exception && (int) $ex->getCode() === 1062)
+                        ? 'Username, email, atau NIK sudah terdaftar.'
+                        : 'Data belum berhasil disimpan. Silakan coba lagi beberapa saat lagi.';
                 }
             }
         }
@@ -303,12 +467,6 @@ if ($lead) {
     $paketLead = bdPaket($dbConn, (int)($lead['paket_id'] ?? 0), $promoLeadCode);
     $fullAddr = implode(', ', array_filter([$lead['alamat_lengkap'], $lead['kelurahan'], $lead['kecamatan'], $lead['kota'], $lead['provinsi']]));
     $q = ['auto' => 1, 'alamat' => $fullAddr];
-    if (!empty($lead['paket_id'])) {
-        $q['paket'] = (int) $lead['paket_id'];
-    }
-    if ($promoLeadCode !== '') {
-        $q['promo'] = $promoLeadCode;
-    }
     if ($lead['latitude'] !== null && $lead['longitude'] !== null) {
         $q['lat'] = $lead['latitude'];
         $q['lng'] = $lead['longitude'];
@@ -539,18 +697,20 @@ a { color: var(--blue); }
       <path d="m126 104 7 7 12-14" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
     <h1 id="judul-sukses">Data Anda Berhasil Disimpan!</h1>
-    <p>Terima kasih telah mengisi biodata kami. Kami akan segera melanjutkan pengecekan ketersediaan jaringan di lokasi Anda.</p>
+    <p>Akun Anda sudah dibuat. Lanjutkan cek coverage, pilih paket, lalu lakukan pembayaran. Setelah pembayaran, login memakai username dan password Anda untuk masuk ke dashboard.</p>
 
     <div class="bd-summary">
       <h2>Ringkasan Data</h2>
       <dl>
         <dt>Nama</dt><dd><?= e($lead['nama']) ?></dd>
+        <?php if (!empty($_SESSION['bd_username'])): ?>
+        <dt>Username</dt><dd><?= e($_SESSION['bd_username']) ?></dd>
+        <?php endif; ?>
+        <?php if (!empty($_SESSION['bd_cid'])): ?>
+        <dt>CID</dt><dd><?= e($_SESSION['bd_cid']) ?></dd>
+        <?php endif; ?>
         <dt>No. WhatsApp</dt><dd><?= e(bdPhoneDisplay((string)$lead['whatsapp'])) ?></dd>
         <dt>Alamat</dt><dd><?= e(implode(', ', array_filter([$lead['alamat_lengkap'], $lead['kelurahan'], $lead['kecamatan'], $lead['kota']]))) ?></dd>
-        <dt>Paket Pilihan</dt><dd><?= $paketLead ? e($paketLead['nama'] . ($paketLead['mbps'] ? ' - ' . $paketLead['mbps'] . ' Mbps' : '')) : 'Belum dipilih' ?></dd>
-        <?php if ($promoLeadCode !== '' && $paketLead): ?>
-        <dt>Promo Pilihan</dt><dd><?= e($paketLead['subscription_promo']['nama']) ?> · Bayar <?= (int) $paketLead['subscription_promo']['bayar_bulan'] ?> bulan, gratis <?= (int) $paketLead['subscription_promo']['bonus_bulan'] ?> bulan (total <?= (int) $paketLead['subscription_promo']['total_bulan'] ?> bulan, <?= e(rupiah($paketLead['subscription_promo']['total_bayar'])) ?>)</dd>
-        <?php endif; ?>
       </dl>
     </div>
 
@@ -565,8 +725,8 @@ a { color: var(--blue); }
   <ol class="bd-stepper" aria-label="Tahapan pendaftaran">
     <li class="is-active" aria-current="step"><span class="bd-sn">1</span><span class="bd-sl">Biodata</span></li>
     <li><span class="bd-sn">2</span><span class="bd-sl">Coverage</span></li>
-    <li><span class="bd-sn">3</span><span class="bd-sl">Hasil</span></li>
-    <li><span class="bd-sn">4</span><span class="bd-sl">Order</span></li>
+    <li><span class="bd-sn">3</span><span class="bd-sl">Paket</span></li>
+    <li><span class="bd-sn">4</span><span class="bd-sl">Pembayaran</span></li>
   </ol>
 
   <section class="bd-card">
@@ -622,9 +782,39 @@ a { color: var(--blue); }
           <?= $fe('whatsapp') ?>
         </div>
         <div class="bd-field">
-          <label for="email">Email <span class="opt">(opsional)</span></label>
-          <input type="email" id="email" name="email" value="<?= e($old['email']) ?>" placeholder="nama@email.com" autocomplete="email" maxlength="150" class="<?= isset($errors['email']) ? 'is-invalid' : '' ?>">
+          <label for="email">Email <span class="req">*</span></label>
+          <input type="email" id="email" name="email" value="<?= e($old['email']) ?>" placeholder="nama@email.com" autocomplete="email" maxlength="120" required class="<?= isset($errors['email']) ? 'is-invalid' : '' ?>">
           <?= $fe('email') ?>
+        </div>
+      </div>
+
+      <hr class="bd-divider">
+
+      <div class="bd-sec-head">
+        <div class="bd-sec-ic"><?= ic('user') ?></div>
+        <div><h2>Akun Login</h2><p>Dipakai untuk login ke dashboard setelah pembayaran.</p></div>
+      </div>
+
+      <div class="bd-grid">
+        <div class="bd-field">
+          <label for="username">Username <span class="req">*</span></label>
+          <input type="text" id="username" name="username" value="<?= e($old['username']) ?>" placeholder="Contoh: pelanggan123" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="50" required class="<?= isset($errors['username']) ? 'is-invalid' : '' ?>">
+          <?= $fe('username') ?>
+        </div>
+        <div class="bd-field">
+          <label for="nik">NIK <span class="req">*</span></label>
+          <input type="text" id="nik" name="nik" value="<?= e($old['nik']) ?>" placeholder="16 digit sesuai KTP" inputmode="numeric" autocomplete="off" maxlength="16" required class="<?= isset($errors['nik']) ? 'is-invalid' : '' ?>">
+          <?= $fe('nik') ?>
+        </div>
+        <div class="bd-field">
+          <label for="password">Password <span class="req">*</span></label>
+          <input type="password" id="password" name="password" placeholder="Minimal <?= (int) $pwMin ?> karakter, huruf &amp; angka" autocomplete="new-password" minlength="<?= (int) $pwMin ?>" maxlength="72" required class="<?= isset($errors['password']) ? 'is-invalid' : '' ?>">
+          <?= $fe('password') ?>
+        </div>
+        <div class="bd-field">
+          <label for="password_confirm">Konfirmasi Password <span class="req">*</span></label>
+          <input type="password" id="password_confirm" name="password_confirm" placeholder="Ulangi password" autocomplete="new-password" maxlength="72" required>
+          <small class="bd-err" id="err-password_confirm" role="alert"></small>
         </div>
       </div>
 
@@ -913,7 +1103,21 @@ a { color: var(--blue); }
     },
     email: function () {
       var v = val('email');
-      if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return 'Format email tidak valid.';
+      if (!v) return 'Email wajib diisi.';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return 'Format email tidak valid.';
+    },
+    username: function () {
+      if (!/^[a-zA-Z0-9._-]{4,50}$/.test(val('username'))) return 'Username 4-50 karakter: huruf, angka, titik, minus, atau garis bawah.';
+    },
+    nik: function () {
+      if (!/^[0-9]{16}$/.test(val('nik').replace(/\D/g, ''))) return 'NIK wajib 16 digit angka.';
+    },
+    password: function () {
+      var v = $('password') ? $('password').value : '';
+      if (v.length < <?= (int) $pwMin ?> || !/[A-Za-z]/.test(v) || !/[0-9]/.test(v)) return 'Password minimal <?= (int) $pwMin ?> karakter dengan kombinasi huruf dan angka.';
+    },
+    password_confirm: function () {
+      if (($('password_confirm') || {}).value !== ($('password') || {}).value) return 'Konfirmasi password tidak sama.';
     },
     provinsi: function () { if (!val('provinsi')) return 'Pilih provinsi.'; },
     kota: function () { if (!val('kota')) return 'Pilih kota/kabupaten.'; },
