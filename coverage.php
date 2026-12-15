@@ -381,18 +381,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['odp'])) {
 
 /*
 |--------------------------------------------------------------------------
-| ALUR: biodata (register.php) wajib diisi sebelum cek coverage.
+| ALUR: biodata.php wajib diisi sebelum cek coverage.
 |--------------------------------------------------------------------------
-| Belum isi biodata (dan belum login) -> ke register.php.
-| Setelah biodata disimpan, pelanggan langsung kembali ke sini tanpa login.
+| Belum isi biodata (dan belum login) -> ke biodata.php.
+| Setelah biodata disimpan, biodata.php langsung mengarahkan ke sini.
 */
 if (!function_exists('isFlowCustomer') || !isFlowCustomer()) {
     if (function_exists('redirect')) {
-        redirect('register.php');
+        redirect('biodata.php');
     }
-    header('Location: register.php');
+    header('Location: biodata.php');
     exit;
 }
+
+/* Pesan sekali tampil setelah biodata tersimpan. */
+$savedNotice = (string) ($_SESSION['bd_saved_notice'] ?? '');
+unset($_SESSION['bd_saved_notice']);
 
 /**
  * Wilayah katalog dari titik rumah.
@@ -444,6 +448,18 @@ $lat = null;
 $lng = null;
 $titikSumber = 'manual';   // search | manual | gps
 $titikOk = false;          // pelanggan sudah memastikan pin tepat di rumahnya
+
+/* Koordinat dari biodata (opsional): dipakai sebagai posisi pin awal, tetap harus dikonfirmasi. */
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && isset($_GET['lat'], $_GET['lng'])) {
+    $latGet = $parseCoord($_GET['lat'], COV_ID_LAT_MIN, COV_ID_LAT_MAX);
+    $lngGet = $parseCoord($_GET['lng'], COV_ID_LNG_MIN, COV_ID_LNG_MAX);
+    if ($latGet !== null && $lngGet !== null) {
+        $lat = $latGet;
+        $lng = $lngGet;
+        $titikSumber = 'gps';
+        $auto = false;
+    }
+}
 
 
 /*
@@ -591,6 +607,7 @@ $pageTitle = 'Cek Coverage';
         .cv-head p { margin: 0; color: #475467; max-width: 56ch; }
 
         .cv-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; box-shadow: 0 1px 2px rgba(10,26,51,.04), 0 24px 48px -24px rgba(10,26,51,.28); }
+        .cv-ok { border-radius: 14px; padding: 13px 16px; font-size: 14.5px; font-weight: 600; margin-bottom: 18px; background: #ecfdf3; border: 1px solid #abefc6; color: #067647; }
         .cv-alert { border-radius: 14px; padding: 13px 16px; font-size: 14.5px; font-weight: 600; margin-bottom: 18px; background: #fef3f2; border: 1px solid #fecdca; color: #b42318; }
 
         .cv-label { display: block; margin-bottom: 6px; font-size: 13.5px; font-weight: 700; }
@@ -678,6 +695,9 @@ $pageTitle = 'Cek Coverage';
 
         <div class="cv-card">
 
+            <?php if ($savedNotice !== '' && !$error): ?>
+                <div class="cv-ok" role="status">✓ <?= e($savedNotice) ?></div>
+            <?php endif; ?>
             <?php if ($error): ?>
                 <div class="cv-alert" role="alert"><?= e($error) ?></div>
             <?php endif; ?>

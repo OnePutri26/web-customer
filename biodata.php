@@ -1,9 +1,23 @@
 <?php
-
+/*
+ * biodata.php - Langkah 1 alur berlangganan YesNet
+ *   [Biodata + buat akun] -> Cek Coverage -> Hasil Coverage -> Pilih Paket
+ *   -> Detail Paket -> Verifikasi -> Pembayaran -> Login -> Dashboard
+ *
+ * Biodata disimpan ke `calon_pelanggan` DAN sekaligus dibuat akun pelanggan
+ * (tabel users + customers), sehingga pelanggan bisa lanjut sampai pembayaran
+ * tanpa login. Username & password dipakai untuk login setelah pembayaran.
+ *
+ * Opsional dari landing: biodata.php?paket=ID&wilayah=jakarta|surabaya
+ * Data disimpan ke tabel `calon_pelanggan` (lihat calon_pelanggan.sql). ID lead disimpan
+ * di $_SESSION['bd_lead_id'] supaya coverage.php bisa memperbarui statusnya.
+ */
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+/* Helper akun (OTP, nomor telepon, password, CID) yang sama dengan register.php.
+   Dimuat SEBELUM config/app.php agar tidak ada fungsi yang dobel. */
 foreach (['database.php', 'otp.php', 'cid.php'] as $cfgPart) {
     if (is_file(__DIR__ . '/config/' . $cfgPart)) {
         require_once __DIR__ . '/config/' . $cfgPart;
@@ -416,7 +430,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     $_SESSION['bd_last'] = time();
                     $_SESSION['bd_csrf'] = bin2hex(random_bytes(32));
-                    header('Location: ' . $selfUrl . '?sukses=1');
+                    /* Langsung ke cek coverage: alamat & koordinat biodata dipakai untuk menaruh pin. */
+                    $_SESSION['bd_saved_notice'] = 'Biodata dan akun berhasil disimpan. Sekarang tandai lokasi rumah Anda di peta.';
+                    $covQuery = [
+                        'auto'   => 1,
+                        'alamat' => implode(', ', array_filter([$alamat, $kel, $kec, $kota, $prov])),
+                    ];
+                    if ($lat !== null && $lng !== null) {
+                        $covQuery['lat'] = $lat;
+                        $covQuery['lng'] = $lng;
+                    }
+                    header('Location: ' . $coverageUrl . '?' . http_build_query($covQuery));
                     exit;
                 } catch (Throwable $ex) {
                     if ($txOpen) {
