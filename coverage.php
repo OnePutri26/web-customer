@@ -386,10 +386,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($_GET['odp'])) {
 | Belum isi biodata (dan belum login) -> ke biodata.php.
 | Setelah biodata disimpan, biodata.php langsung mengarahkan ke sini.
 */
-if (!function_exists('isFlowCustomer') || !isFlowCustomer()) {
-    if (function_exists('redirect')) {
-        redirect('biodata.php');
-    }
+/* Dibaca langsung dari session agar tidak bergantung pada versi config/app.php. */
+$covFlowUserId = (int) ($_SESSION['flow_user_id'] ?? 0);
+$covLoggedIn = (int) ($_SESSION['user_id'] ?? 0) > 0
+    && strtolower(trim((string) ($_SESSION['role'] ?? ''))) === 'customer';
+if ($covFlowUserId <= 0 && !$covLoggedIn) {
     header('Location: biodata.php');
     exit;
 }
