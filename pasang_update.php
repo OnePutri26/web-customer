@@ -29,14 +29,22 @@ foreach ($targets as $rel => $t) {
             $row['ok'] = false; $row['msg'] = 'Isi file di pemasang rusak.';
         } elseif (!is_dir($dir)) {
             $row['ok'] = false; $row['msg'] = 'Folder tidak ada: ' . $dir;
-        } elseif (!is_writable($dir) || (is_file($path) && !is_writable($path))) {
+        } elseif (is_file($path) ? !is_writable($path) : !is_writable($dir)) {
             $row['ok'] = false;
             $row['msg'] = 'Server tidak mengizinkan menulis file ini (izin/permission). Ubah permission ' . (is_file($path) ? 'file ' . $rel : 'folder ' . dirname($rel)) . ' menjadi 644 (file) / 755 (folder) di File Manager, lalu ulangi.';
         } else {
+            /* Cadangan dibuat bila folder bisa ditulis; jika tidak, isi lama disimpan di sebelah file pemasang. */
             $backup = '';
             if (is_file($path)) {
-                $backup = $path . '.bak-' . date('Ymd-His');
-                if (!@copy($path, $backup)) { $backup = '(cadangan gagal dibuat)'; }
+                $old = (string) file_get_contents($path);
+                $name = basename($rel) . '.bak-' . date('Ymd-His');
+                if (is_writable($dir) && @file_put_contents($dir . '/' . $name, $old) !== false) {
+                    $backup = $name;
+                } elseif (is_writable(__DIR__) && @file_put_contents(__DIR__ . '/' . str_replace('/', '_', $rel) . '.bak-' . date('Ymd-His'), $old) !== false) {
+                    $backup = str_replace('/', '_', $rel) . '.bak-' . date('Ymd-His');
+                } else {
+                    $backup = '(tanpa cadangan: folder tidak bisa ditulis)';
+                }
             }
             $written = @file_put_contents($path, $content, LOCK_EX);
             if ($written === false || $written !== strlen($content)) {
@@ -47,7 +55,7 @@ foreach ($targets as $rel => $t) {
                 $after = strpos((string) file_get_contents($path), $t['marker']) !== false;
                 $row['ok'] = $after;
                 $row['msg'] = $after
-                    ? 'Berhasil diperbarui.' . ($backup !== '' ? ' Cadangan lama: ' . basename($backup) : '')
+                    ? 'Berhasil diperbarui.' . ($backup !== '' ? ' Cadangan lama: ' . $backup : '')
                     : 'File tertulis tetapi isinya tidak sesuai.';
             }
         }
