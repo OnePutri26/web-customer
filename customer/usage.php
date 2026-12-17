@@ -822,6 +822,8 @@ $chartPayload = [
             <!-- ==========================================                 STATISTIK
             ================================================== -->
 
+            <?php include __DIR__ . '/device_card.php'; ?>
+
             <div class="stats-grid">
 
                 <div class="stat-card">

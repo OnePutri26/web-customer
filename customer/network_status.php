@@ -808,6 +808,8 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                  LAYANAN + RINGKASAN
             ================================================== -->
 
+            <?php include __DIR__ . '/device_card.php'; ?>
+
             <div class="main-grid net-grid">
 
                 <div class="main-column">
