@@ -420,14 +420,6 @@ $engineVersion = $engineAvailable ? (int) filemtime($enginePath) : 1;
                 </a>
 
                 <a
-                    href="network_status.php"
-                    class="menu-item <?= $currentPage === 'network_status.php' ? 'active' : ''; ?>"
-                >
-                    <span class="menu-icon"><i class="bi bi-globe2"></i></span>
-                    <span class="menu-text">Status Jaringan</span>
-                </a>
-
-                <a
                     href="chat.php"
                     class="menu-item <?= $currentPage === 'chat.php' ? 'active' : ''; ?>"
                 >

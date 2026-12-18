@@ -499,7 +499,6 @@ $menuMain = [
     ['billing.php',                   'bi-receipt-cutoff',       'Tagihan & Pembayaran'],
     ['speedtest.php',                 'bi-speedometer2',         'Speed Test'],
     ['complaint.php',                 'bi-tools',                'Laporan Gangguan'],
-    ['network_status.php',            'bi-globe2',               'Status Jaringan'],
     ['chat.php',                      'bi-chat-dots-fill',       'Bantuan / Live Chat'],
 ];
 
@@ -1135,10 +1134,6 @@ $quickServices = [
                                 <span>Terakhir diperbarui: <span id="areaStatusUpdatedAt">Menunggu pembaruan</span></span>
                             </div>
                         </div>
-
-                        <a href="network_status.php" class="network-link">
-                            Lihat detail jaringan <i class="bi bi-arrow-up-right"></i>
-                        </a>
                     </div>
 
                     <!-- Notifikasi -->
