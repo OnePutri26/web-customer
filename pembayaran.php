@@ -43,83 +43,49 @@ require_once __DIR__ . '/config/app.php';
 /* ==================================================================
    ATURAN TAGIHAN KE CUSTOMER
    ------------------------------------------------------------------
-   Total pembayaran = Harga paket (dari paket_wifi) + Biaya Admin + VAT.
+   Total pembayaran = nominal tagihan Customer + Biaya Admin + VAT.
    Biaya Admin + VAT = Harga paket x persen metode (tarif gabungan,
    VAT TIDAK ditambahkan lagi).
 
-   Pembagian biaya tambahan Customer/Internal (billingCharges) tetap
-   dihitung dan disimpan ke kolom pembukuan seperti sebelumnya, tetapi
-   TIDAK ditagihkan ke Customer (sesuai rumus total di atas).
-   Jika bagian Customer dari biaya tambahan ingin ikut ditagihkan lagi,
-   ubah konstanta di bawah menjadi true.
+   Aturan pembagian biaya tambahan, PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN,
+   billingCustomerDue() dan billingIsPayableStatus() ada di
+   config/billing_split.php, file yang SAMA dengan yang dipakai
+   halaman Tagihan Saya (billing.php). Jadi nominal di kedua halaman
+   selalu sama. Ubah aturannya hanya di file itu.
    ================================================================== */
-if (!defined('PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN')) {
-    define('PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN', false);
-}
+require_once __DIR__ . '/config/billing_split.php';
 
-/*
- * Pembagian biaya tambahan (PPN & lainnya) 50% Customer / 50% Internal.
- * Jika config/billing_split.php ada di server, file itu yang dipakai.
- */
-$billingSplitFile = __DIR__ . '/config/billing_split.php';
-if (is_file($billingSplitFile)) {
-    require_once $billingSplitFile;
-}
-
-if (!defined('BILLING_EXTRA_CHARGES')) {
-    define('BILLING_EXTRA_CHARGES', [
-        'Biaya tambahan (PPN & lainnya)' => 20,
-    ]);
-}
-
-if (!defined('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT')) {
-    define('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT', 50);
-}
-
-if (!function_exists('billingCharges')) {
-    /** Hitung rincian pembagian biaya tambahan dari harga paket asli. */
-    function billingCharges($hargaAsli): array
-    {
-        $base = (int) round((float) $hargaAsli);
-        if ($base < 0) {
-            $base = 0;
+/** Ambil semua baris hasil prepared statement (jalan dengan/tanpa mysqlnd). */
+function pembayaranFetchAll(mysqli_stmt $stmt): array
+{
+    if (method_exists($stmt, 'get_result')) {
+        $result = $stmt->get_result();
+        if ($result instanceof mysqli_result) {
+            return $result->fetch_all(MYSQLI_ASSOC);
         }
-
-        $komponen = [];
-        $tambahan = 0;
-        $tambahanPersen = 0.0;
-
-        foreach ((array) BILLING_EXTRA_CHARGES as $label => $persen) {
-            $persen = (float) $persen;
-            $nominal = (int) round($base * $persen / 100);
-
-            $komponen[] = [
-                'label'   => (string) $label,
-                'persen'  => $persen,
-                'nominal' => $nominal,
-            ];
-
-            $tambahan += $nominal;
-            $tambahanPersen += $persen;
-        }
-
-        $customerPercent = (int) BILLING_EXTRA_CUSTOMER_SHARE_PERCENT;
-        $customerPart = (int) round($tambahan * $customerPercent / 100);
-        $internalPart = $tambahan - $customerPart;
-
-        return [
-            'harga_asli'        => $base,
-            'komponen'          => $komponen,
-            'tambahan_persen'   => $tambahanPersen,
-            'tambahan'          => $tambahan,
-            'customer_persen'   => $customerPercent,
-            'tambahan_customer' => $customerPart,
-            'internal_persen'   => 100 - $customerPercent,
-            'tambahan_internal' => $internalPart,
-            'subtotal_customer' => $base + $customerPart,
-            'total_biaya'       => $base + $tambahan,
-        ];
     }
+    $meta = $stmt->result_metadata();
+    if (!$meta) {
+        return [];
+    }
+    $row = [];
+    $bind = [];
+    foreach ($meta->fetch_fields() as $field) {
+        $row[$field->name] = null;
+        $bind[] = &$row[$field->name];
+    }
+    $stmt->bind_result(...$bind);
+    $rows = [];
+    while ($stmt->fetch()) {
+        $rows[] = array_map(static fn($v) => $v, $row);
+    }
+    $meta->free();
+    return $rows;
+}
+
+function pembayaranFetchOne(mysqli_stmt $stmt): ?array
+{
+    return pembayaranFetchAll($stmt)[0] ?? null;
 }
 
 /* ==================================================================
@@ -228,8 +194,7 @@ function pembayaranHitungFee(int $hargaPaket, array $opt): int
 /** Nominal yang ditagihkan sebelum biaya admin (harga paket [+ bagian customer jika diaktifkan]). */
 function pembayaranDasarTagihan(array $split): int
 {
-    return (int) $split['harga_asli']
-        + (PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN ? (int) $split['tambahan_customer'] : 0);
+    return billingCustomerDue($split);
 }
 
 /* ------------------------------------------------------------------
@@ -386,7 +351,7 @@ function pembayaranPaketInfo(mysqli $conn, ?array $tagihan): array
     $stmt = $conn->prepare('SELECT nama_paket, speed_mbps, harga FROM paket_wifi WHERE id = ? LIMIT 1');
     $stmt->bind_param('i', $paketId);
     $stmt->execute();
-    $paket = $stmt->get_result()->fetch_assoc();
+    $paket = pembayaranFetchOne($stmt);
     $stmt->close();
 
     if ($paket && (float) $paket['harga'] > 0) {
@@ -483,13 +448,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 $stmt = $conn->prepare($tagihanSelect . ' FOR UPDATE');
                 $stmt->bind_param('ii', $tagihanId, $customerId);
                 $stmt->execute();
-                $tagihan = $stmt->get_result()->fetch_assoc();
+                $tagihan = pembayaranFetchOne($stmt);
                 $stmt->close();
 
                 if (!$tagihan) {
                     throw new RuntimeException('Tagihan tidak ditemukan.');
                 }
-                if (!in_array(strtolower((string) $tagihan['status']), ['unpaid', 'pending'], true)) {
+                // Tagihan terlambat (overdue) tetap boleh dibayar, sama seperti di billing.php.
+                if (!billingIsPayableStatus($tagihan['status'])) {
                     throw new RuntimeException('Tagihan ini tidak lagi dapat dibayar.');
                 }
 
@@ -533,7 +499,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tagihanId) {
                 );
                 $stmt->bind_param('i', $tagihanId);
                 $stmt->execute();
-                $pendingRows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+                $pendingRows = pembayaranFetchAll($stmt);
                 $stmt->close();
 
                 foreach ($pendingRows as $row) {
@@ -751,7 +717,7 @@ try {
         $stmt = $conn->prepare($tagihanSelect);
         $stmt->bind_param('ii', $tagihanId, $customerId);
         $stmt->execute();
-        $tagihan = $stmt->get_result()->fetch_assoc();
+        $tagihan = pembayaranFetchOne($stmt);
         $stmt->close();
     }
     if ($tagihan) {
@@ -785,7 +751,7 @@ if ($tagihan) {
         );
         $stmt->bind_param('ii', $tagihanId, $customerId);
         $stmt->execute();
-        $payment = $stmt->get_result()->fetch_assoc();
+        $payment = pembayaranFetchOne($stmt);
         $stmt->close();
     } catch (Throwable $e) {
         $payment = null;
@@ -892,13 +858,17 @@ require __DIR__ . '/inc/header.php';
         <div class="alert err" role="alert"><?= e($error) ?></div>
     <?php endif; ?>
 
+    <?php if ($tagihan && !billingIsPayableStatus($tagihan['status']) && strtolower((string) $tagihan['status']) !== 'paid'): ?>
+        <div class="alert err" role="alert">Tagihan ini sudah tidak dapat dibayar. Silakan hubungi Customer Service.</div>
+    <?php endif; ?>
+
     <?php if ($tagihan): ?>
         <div class="sum"><span>No. tagihan</span><b><?= e($tagihan['nomor_tagihan']) ?></b></div>
         <?php if ($paketInfo['nama'] !== ''): ?>
             <div class="sum"><span>Paket</span><b><?= e($paketInfo['nama']) ?><?= $paketInfo['speed'] !== '' ? ' (' . e($paketInfo['speed']) . ' Mbps)' : '' ?></b></div>
         <?php endif; ?>
 
-        <?php if (strtolower((string) $tagihan['status']) !== 'paid' && $feeOptions): ?>
+        <?php if (billingIsPayableStatus($tagihan['status']) && $feeOptions): ?>
             <form method="post" action="pembayaran.php?tagihan=<?= (int) $tagihanId ?>" id="pay-form">
                 <?= csrf_field() ?>
 

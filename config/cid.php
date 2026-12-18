@@ -60,6 +60,45 @@ function yn_cid_display(?string $cid, string $empty = 'Belum tersedia'): string
 /* ======================== INTERNAL ======================== */
 
 /**
+ * Ambil semua baris hasil prepared statement (array asosiatif).
+ * Tetap jalan di hosting TANPA mysqlnd, yang tidak punya get_result().
+ */
+function yn_cid_fetch_all(mysqli_stmt $stmt): array
+{
+    if (method_exists($stmt, 'get_result')) {
+        $result = $stmt->get_result();
+        if ($result instanceof mysqli_result) {
+            return $result->fetch_all(MYSQLI_ASSOC);
+        }
+    }
+
+    $meta = $stmt->result_metadata();
+    if (!$meta) {
+        return [];
+    }
+    $row = [];
+    $bind = [];
+    foreach ($meta->fetch_fields() as $field) {
+        $row[$field->name] = null;
+        $bind[] = &$row[$field->name];
+    }
+    $stmt->bind_result(...$bind);
+
+    $rows = [];
+    while ($stmt->fetch()) {
+        $rows[] = array_map(static fn($v) => $v, $row);
+    }
+    $meta->free();
+    return $rows;
+}
+
+/** Ambil satu baris pertama (atau null). */
+function yn_cid_fetch_one(mysqli_stmt $stmt): ?array
+{
+    return yn_cid_fetch_all($stmt)[0] ?? null;
+}
+
+/**
  * Jalankan $fn dengan mode error mysqli = exception, lalu kembalikan mode semula.
  * Supaya fungsi CID tetap aman walaupun halaman pemanggil tidak memakai
  * mysqli_report(MYSQLI_REPORT_STRICT).
@@ -93,7 +132,7 @@ function yn_cid_category(mysqli $conn, ?int $categoryId = null): array
         $stmt->bind_param('s', $code);
     }
     $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
+    $row = yn_cid_fetch_one($stmt);
     $stmt->close();
 
     if (!$row) {
@@ -141,7 +180,7 @@ function yn_cid_number_taken(mysqli $conn, int $number, int $exceptCustomerId = 
     $stmt = $conn->prepare('SELECT 1 FROM cid_registry WHERE number = ? AND (customer_id IS NULL OR customer_id <> ?) LIMIT 1');
     $stmt->bind_param('ii', $number, $exceptCustomerId);
     $stmt->execute();
-    $taken = (bool) $stmt->get_result()->fetch_row();
+    $taken = yn_cid_fetch_one($stmt) !== null;
     $stmt->close();
     if ($taken) {
         return true;
@@ -152,10 +191,10 @@ function yn_cid_number_taken(mysqli $conn, int $number, int $exceptCustomerId = 
     $stmt = $conn->prepare('SELECT cid FROM customers WHERE cid LIKE ? AND id <> ?');
     $stmt->bind_param('si', $like, $exceptCustomerId);
     $stmt->execute();
-    $rows = $stmt->get_result()->fetch_all(MYSQLI_NUM);
+    $rows = yn_cid_fetch_all($stmt);
     $stmt->close();
-    foreach ($rows as [$cid]) {
-        if (yn_cid_number(yn_cid_normalize($cid)) === $number) {
+    foreach ($rows as $r) {
+        if (yn_cid_number(yn_cid_normalize($r['cid'] ?? '')) === $number) {
             return true;
         }
     }
@@ -210,7 +249,7 @@ function yn_cid_issue(mysqli $conn, int $customerId, string $note = 'otomatis'):
         $stmt = $conn->prepare('SELECT cid, cid_category_id FROM customers WHERE id = ? LIMIT 1 FOR UPDATE');
         $stmt->bind_param('i', $customerId);
         $stmt->execute();
-        $row = $stmt->get_result()->fetch_assoc();
+        $row = yn_cid_fetch_one($stmt);
         $stmt->close();
 
         if (!$row) {
@@ -244,10 +283,17 @@ function yn_cid_issue(mysqli $conn, int $customerId, string $note = 'otomatis'):
                 throw $ex;
             }
 
-            $upd = $conn->prepare('UPDATE customers SET cid = ?, cid_category_id = ? WHERE id = ?');
-            $upd->bind_param('sii', $cid, $category['id'], $customerId);
-            $upd->execute();
-            $upd->close();
+            // Kalau kolom cid sudah berisi nilai lama (format salah), trigger
+            // pelindung CID akan menolak UPDATE tanpa izin khusus ini.
+            $conn->query('SET @yn_allow_cid_change = ' . ($current !== '' ? '1' : '0'));
+            try {
+                $upd = $conn->prepare('UPDATE customers SET cid = ?, cid_category_id = ? WHERE id = ?');
+                $upd->bind_param('sii', $cid, $category['id'], $customerId);
+                $upd->execute();
+                $upd->close();
+            } finally {
+                $conn->query('SET @yn_allow_cid_change = 0');
+            }
 
             return $cid;
         }
@@ -293,7 +339,7 @@ function yn_cid_change_category(mysqli $conn, int $customerId, int $categoryId, 
         $stmt = $conn->prepare('SELECT cid FROM customers WHERE id = ? LIMIT 1');
         $stmt->bind_param('i', $customerId);
         $stmt->execute();
-        $row = $stmt->get_result()->fetch_assoc();
+        $row = yn_cid_fetch_one($stmt);
         $stmt->close();
 
         if (!$row) {
@@ -337,7 +383,7 @@ function yn_cid_admin_change(mysqli $conn, int $customerId, string $newCid, int 
             $stmt = $conn->prepare('SELECT cid FROM customers WHERE id = ? LIMIT 1 FOR UPDATE');
             $stmt->bind_param('i', $customerId);
             $stmt->execute();
-            $row = $stmt->get_result()->fetch_assoc();
+            $row = yn_cid_fetch_one($stmt);
             $stmt->close();
 
             if (!$row) {
@@ -354,7 +400,7 @@ function yn_cid_admin_change(mysqli $conn, int $customerId, string $newCid, int 
             $stmt = $conn->prepare('SELECT id FROM cid_categories WHERE kode_kategori = ? ORDER BY id LIMIT 1');
             $stmt->bind_param('s', $code);
             $stmt->execute();
-            $categoryId = (int) ($stmt->get_result()->fetch_row()[0] ?? 0);
+            $categoryId = (int) (yn_cid_fetch_one($stmt)['id'] ?? 0);
             $stmt->close();
             if ($categoryId === 0) {
                 throw new RuntimeException('Kode kategori "' . $code . '" tidak terdaftar di cid_categories.');

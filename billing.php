@@ -8,102 +8,22 @@ requireLogin();
 
 require_once "../config/database.php";
 
+require_once "../config/cid.php";
+
+/* Koneksi ke API billing (opsional). Kalau file atau environment-nya belum
+   ada, halaman tetap jalan tanpa data siklus dari billing. */
+$billingApiFile = __DIR__ . '/../config/billing_api.php';
+if (is_file($billingApiFile)) {
+    require_once $billingApiFile;
+}
+
 /*
- * Perhitungan billing:
- *   - Harga paket 100% dibayar Customer.
- *   - Biaya tambahan (PPN & lainnya) dibagi 50% Customer / 50% Internal.
- * Jika config/billing_split.php ada di server, file itu yang dipakai.
- * Jika tidak ada, rumus cadangan di bawah ini yang dipakai (hasilnya sama).
+ * Perhitungan billing (harga paket, pembagian biaya tambahan, nominal yang
+ * ditagihkan, dan status yang boleh dibayar) ada di config/billing_split.php.
+ * File yang sama dipakai pembayaran.php, jadi nominal di halaman ini selalu
+ * sama dengan yang dibayar.
  */
-$billingSplitFile = __DIR__ . '/../config/billing_split.php';
-if (is_file($billingSplitFile)) {
-    require_once $billingSplitFile;
-}
-
-if (!defined('BILLING_EXTRA_CHARGES')) {
-    /*
-     * Daftar biaya tambahan: label => persen dari harga paket.
-     * Total contoh di ketentuan = 20%. Jika ingin dirinci, misalnya:
-     *   'PPN 11%'              => 11,
-     *   'Biaya tambahan lain'  => 9,
-     * (jumlah persennya tetap 20 bila mengikuti contoh).
-     */
-    define('BILLING_EXTRA_CHARGES', [
-        'Biaya tambahan (PPN & lainnya)' => 20,
-    ]);
-}
-
-if (!defined('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT')) {
-    define('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT', 50);
-}
-
-if (!function_exists('billingCharges')) {
-    /**
-     * Hitung rincian billing dari harga paket asli.
-     *
-     * @return array{
-     *   harga_asli:int,
-     *   komponen:array<int,array{label:string,persen:float,nominal:int}>,
-     *   tambahan_persen:float, tambahan:int,
-     *   customer_persen:int, tambahan_customer:int,
-     *   internal_persen:int, tambahan_internal:int,
-     *   subtotal_customer:int, total_biaya:int
-     * }
-     */
-    function billingCharges($hargaAsli): array
-    {
-        $base = (int) round((float) $hargaAsli);
-
-        if ($base < 0) {
-            $base = 0;
-        }
-
-        $komponen = [];
-        $tambahan = 0;
-        $tambahanPersen = 0.0;
-
-        foreach ((array) BILLING_EXTRA_CHARGES as $label => $persen) {
-            $persen = (float) $persen;
-            $nominal = (int) round($base * $persen / 100);
-
-            $komponen[] = [
-                'label'   => (string) $label,
-                'persen'  => $persen,
-                'nominal' => $nominal,
-            ];
-
-            $tambahan += $nominal;
-            $tambahanPersen += $persen;
-        }
-
-        $customerPercent = (int) BILLING_EXTRA_CUSTOMER_SHARE_PERCENT;
-        $customerPart = (int) round($tambahan * $customerPercent / 100);
-        $internalPart = $tambahan - $customerPart;
-
-        return [
-            'harga_asli'        => $base,
-            'komponen'          => $komponen,
-            'tambahan_persen'   => $tambahanPersen,
-            'tambahan'          => $tambahan,
-            'customer_persen'   => $customerPercent,
-            'tambahan_customer' => $customerPart,
-            'internal_persen'   => 100 - $customerPercent,
-            'tambahan_internal' => $internalPart,
-            'subtotal_customer' => $base + $customerPart,
-            'total_biaya'       => $base + $tambahan,
-        ];
-    }
-}
-
-if (!function_exists('billingPercentLabel')) {
-    /** Format persen: 20 -> "20", 1.5 -> "1,5". */
-    function billingPercentLabel($persen): string
-    {
-        $persen = (float) $persen;
-
-        return rtrim(rtrim(number_format($persen, 2, ',', ''), '0'), ',');
-    }
-}
+require_once __DIR__ . '/../config/billing_split.php';
 
 requireRole('customer');
 
@@ -137,7 +57,8 @@ function formatTanggal($tanggal): string
 
     $time = strtotime((string) $tanggal);
 
-    return $time ? date('d M Y', $time) : e($tanggal);
+    // Jangan di-escape di sini: pemanggil sudah memakai e(formatTanggal(...)).
+    return $time ? date('d M Y', $time) : (string) $tanggal;
 }
 
 function tableExists(mysqli $conn, string $table): bool
@@ -276,22 +197,55 @@ function normalizeBillStatus($status): string
 }
 
 /**
- * Ambil CID pelanggan dari kolom customers.cid.
- * Kolom ini harus dibuat dulu di database:
- *   ALTER TABLE customers
- *     ADD COLUMN cid VARCHAR(30) NULL DEFAULT NULL AFTER user_id,
- *     ADD UNIQUE KEY uq_customers_cid (cid);
- * Jika kolom belum ada atau CID kosong, tombol pembayaran eksternal tidak ditampilkan.
+ * Ambil CID pelanggan dari customers.cid (dibuat oleh config/cid.php).
+ * Hanya CID dengan format resmi (kode kategori + 4 + 9 digit) yang dipakai;
+ * nilai lain dianggap belum ada, supaya pelanggan tidak memasukkan CID salah
+ * di halaman pembayaran.
  */
 function resolveCustomerCid(array $customer): string
 {
-    return trim((string) ($customer['cid'] ?? ''));
+    $cid = yn_cid_normalize($customer['cid'] ?? '');
+
+    return yn_cid_is_valid($cid) ? $cid : '';
 }
 
-function billingCustomerCidCategory(string $cid): string
+/**
+ * Nama kategori CID. Sumber utama: tabel cid_categories (kategori baru dari
+ * admin otomatis ikut). Daftar di bawah hanya cadangan bila tabel/kolom
+ * namanya tidak ada.
+ */
+function billingCustomerCidCategory(mysqli $conn, string $cid, ?int $categoryId = null): string
 {
     if ($cid === '') {
         return 'Belum tersedia';
+    }
+
+    $code = yn_cid_category_code($cid);
+
+    if (tableExists($conn, 'cid_categories')) {
+        $nameColumn = firstColumn($conn, 'cid_categories', ['nama_kategori', 'nama', 'name', 'label', 'keterangan']);
+
+        if ($nameColumn !== null) {
+            try {
+                if ($categoryId !== null && $categoryId > 0) {
+                    $stmt = $conn->prepare("SELECT `{$nameColumn}` AS nama FROM cid_categories WHERE id = ? LIMIT 1");
+                    $stmt->bind_param('i', $categoryId);
+                } else {
+                    $stmt = $conn->prepare("SELECT `{$nameColumn}` AS nama FROM cid_categories WHERE kode_kategori = ? ORDER BY id LIMIT 1");
+                    $stmt->bind_param('s', $code);
+                }
+                $stmt->execute();
+                $rows = statementFetchAll($stmt);
+                $stmt->close();
+
+                $name = trim((string) ($rows[0]['nama'] ?? ''));
+                if ($name !== '') {
+                    return $name;
+                }
+            } catch (Throwable $e) {
+                error_log('Billing YESNET cid category lookup failed: ' . $e->getMessage());
+            }
+        }
     }
 
     $categories = [
@@ -313,13 +267,9 @@ function billingCustomerCidCategory(string $cid): string
         'YP' => 'Yesplus',
     ];
 
-    foreach ($categories as $code => $name) {
-        if (str_starts_with(strtoupper($cid), $code)) {
-            return $name;
-        }
-    }
-
-    return 'Tidak dikenal';
+    // Cocokkan kode secara utuh, bukan awalan teks. Dengan awalan, CID
+    // berkode "YHX" akan salah terbaca sebagai "YH".
+    return $categories[$code] ?? 'Tidak dikenal';
 }
 
 function billingPeriodLabel(array $bill): string
@@ -411,6 +361,7 @@ $tagihanTableAvailable = false;
 
 $jumlahTagihan = 0;
 $billSplit = billingCharges(0);
+$billDue = 0;
 $jatuhTempo = null;
 $periodeTagihan = '-';
 $nomorTagihan = '-';
@@ -527,7 +478,44 @@ $kodePelanggan = $customer['kode_pelanggan'] ?? '';
 
 /* CID pelanggan untuk identitas dan kategori tempat. */
 $cid = resolveCustomerCid($customer);
-$cidCategory = billingCustomerCidCategory($cid);
+$cidCategory = billingCustomerCidCategory(
+    $conn,
+    $cid,
+    isset($customer['cid_category_id']) ? (int) $customer['cid_category_id'] : null
+);
+
+/*
+ * Data dari sistem billing (sesuai dokumentasi API): siklus tagihan dan
+ * status internet. Dicocokkan lewat ref_no di billing = CID YesNet.
+ * Hasil disimpan 10 menit per CID, supaya halaman tidak memanggil API
+ * setiap kali dibuka. Kalau API gagal, halaman tetap tampil.
+ */
+$billingRemote = null;
+
+if ($cid !== '' && function_exists('yn_billing_find_by_ref')) {
+    try {
+        $cacheFile = yn_billing_cache_file('cust_' . $cid . '.json');
+        $cached = is_file($cacheFile) && filemtime($cacheFile) > time() - 600
+            ? json_decode((string) file_get_contents($cacheFile), true)
+            : null;
+
+        if (is_array($cached)) {
+            $billingRemote = $cached['data'] ?? null;
+        } else {
+            try {
+                $found = yn_billing_find_by_ref($cid);
+                $billingRemote = $found ? yn_billing_summary($found) : null;
+            } catch (Throwable $e) {
+                error_log('Billing YESNET API: ' . $e->getMessage());
+                $billingRemote = null;
+            }
+            file_put_contents($cacheFile, json_encode(['data' => $billingRemote]), LOCK_EX);
+        }
+    } catch (Throwable $e) {
+        error_log('Billing YESNET API cache: ' . $e->getMessage());
+        $billingRemote = null;
+    }
+}
 
 $statusLangganan = normalizeSubscriptionStatus($customer['status_langganan'] ?? '');
 
@@ -563,8 +551,9 @@ if (
     $statusCondition = '';
 
     if (columnExists($conn, 'tagihan', 'status')) {
+        // Sama dengan billingIsPayableStatus() di config/billing_split.php.
         $statusCondition = "
-            AND LOWER(status) IN (
+            AND LOWER(TRIM(status)) IN (
                 'unpaid', 'pending', 'overdue',
                 'belum bayar', 'belum dibayar', 'terlambat'
             )
@@ -598,8 +587,9 @@ if (
                 ?? $tagihan['amount']
                 ?? 0;
 
-            // Harga paket 100% Customer + biaya tambahan dibagi Customer / Internal (50/50).
+            // Pembagian Customer / Internal (pembukuan) + nominal yang ditagihkan.
             $billSplit = billingCharges($jumlahTagihan);
+            $billDue = billingCustomerDue($billSplit);
 
             $jatuhTempo = $tagihan['jatuh_tempo']
                 ?? $tagihan['tanggal_jatuh_tempo']
@@ -789,7 +779,7 @@ if ($tagihan !== null && $sisaHari !== null) {
     }
 }
 
-$avatar = strtoupper(substr(trim($nama) ?: 'C', 0, 1));
+$avatar = mb_strtoupper(mb_substr(trim($nama) ?: 'C', 0, 1, 'UTF-8'), 'UTF-8');
 
 $currentPage = basename($_SERVER['PHP_SELF']);
 
@@ -1085,7 +1075,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                     </div>
                     <div class="stat-value">
                         <?php if ($tagihan): ?>
-                            <?= e(rupiah($billSplit['subtotal_customer'])); ?>
+                            <?= e(rupiah($billDue)); ?>
                         <?php else: ?>
                             <?= $tagihanTableAvailable ? 'Rp 0' : '—'; ?>
                         <?php endif; ?>
@@ -1158,10 +1148,14 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
                         <?php if ($tagihan): ?>
 
-                            <div class="bill-invoice-amount"><?= e(rupiah($billSplit['subtotal_customer'])); ?></div>
+                            <div class="bill-invoice-amount"><?= e(rupiah($billDue)); ?></div>
                             <p class="bill-invoice-note">
-                                Subtotal Customer: harga paket penuh + <?= (int) $billSplit['customer_persen']; ?>% biaya tambahan.
-                                Biaya layanan pembayaran ditambahkan sesuai metode saat membayar.
+                                <?php if (PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN): ?>
+                                    Harga paket penuh + <?= (int) $billSplit['customer_persen']; ?>% biaya tambahan.
+                                <?php else: ?>
+                                    Harga paket.
+                                <?php endif; ?>
+                                Biaya Admin + VAT ditambahkan sesuai metode saat membayar.
                             </p>
 
                             <?php if ($dueNote): ?>
@@ -1207,15 +1201,21 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                                 <?php endif; ?>
                                 <div class="bill-split-total">
                                     <dt>Ditanggung Customer (<?= (int) $billSplit['customer_persen']; ?>%)</dt>
-                                    <dd>+ <?= e(rupiah($billSplit['tambahan_customer'])); ?></dd>
+                                    <dd>
+                                        <?php if (PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN): ?>
+                                            + <?= e(rupiah($billSplit['tambahan_customer'])); ?>
+                                        <?php else: ?>
+                                            <?= e(rupiah($billSplit['tambahan_customer'])); ?> <small>(tidak ditagihkan)</small>
+                                        <?php endif; ?>
+                                    </dd>
                                 </div>
                                 <div class="bill-split-internal">
                                     <dt>Ditanggung Internal (<?= (int) $billSplit['internal_persen']; ?>%)</dt>
                                     <dd><?= e(rupiah($billSplit['tambahan_internal'])); ?> <small>(tidak ditagihkan)</small></dd>
                                 </div>
                                 <div class="bill-split-customer">
-                                    <dt>Subtotal Customer</dt>
-                                    <dd><?= e(rupiah($billSplit['subtotal_customer'])); ?></dd>
+                                    <dt>Ditagihkan ke Customer</dt>
+                                    <dd><?= e(rupiah($billDue)); ?></dd>
                                 </div>
                             </dl>
 
@@ -1318,7 +1318,10 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
                                 <div>
                                     <dt>Ditanggung Customer (<?= (int) $paketSplit['customer_persen']; ?>%)</dt>
-                                    <dd><?= e(rupiah($paketSplit['tambahan_customer'])); ?> / bulan</dd>
+                                    <dd>
+                                        <?= e(rupiah($paketSplit['tambahan_customer'])); ?> / bulan
+                                        <?php if (!PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN): ?><small>(tidak ditagihkan)</small><?php endif; ?>
+                                    </dd>
                                 </div>
 
                                 <div>
@@ -1327,8 +1330,8 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                                 </div>
 
                                 <div>
-                                    <dt>Subtotal Customer</dt>
-                                    <dd><?= e(rupiah($paketSplit['subtotal_customer'])); ?> / bulan</dd>
+                                    <dt>Ditagihkan ke Customer</dt>
+                                    <dd><?= e(rupiah(billingCustomerDue($paketSplit))); ?> / bulan</dd>
                                 </div>
                             <?php endif; ?>
 
@@ -1336,6 +1339,25 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                                 <dt>Kategori CID</dt>
                                 <dd><?= e($cidCategory); ?></dd>
                             </div>
+
+                            <?php if ($billingRemote): ?>
+                                <?php if ($billingRemote['siklus'] !== ''): ?>
+                                    <div>
+                                        <dt>Siklus tagihan</dt>
+                                        <dd>
+                                            <?= e($billingRemote['siklus']); ?>
+                                            <?php if ($billingRemote['siklus_tanggal'] !== ''): ?>
+                                                <small>(<?= e($billingRemote['siklus_tanggal']); ?>)</small>
+                                            <?php endif; ?>
+                                        </dd>
+                                    </div>
+                                <?php endif; ?>
+
+                                <div>
+                                    <dt>Status internet</dt>
+                                    <dd><?= $billingRemote['internet_aktif'] ? 'Aktif' : 'Tidak aktif'; ?></dd>
+                                </div>
+                            <?php endif; ?>
 
                             <div>
                                 <dt>Nama</dt>

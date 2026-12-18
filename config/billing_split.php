@@ -10,17 +10,21 @@
 |   3. Total biaya tambahan dibagi:
 |        - BILLING_EXTRA_CUSTOMER_SHARE_PERCENT (50%) ditanggung Customer
 |        - sisanya (50%) ditanggung Internal (TIDAK ditagihkan ke Customer)
-|   4. Subtotal Customer = harga paket + bagian Customer dari biaya tambahan.
-|   5. Biaya layanan pembayaran (Xendit) ditambahkan di atas subtotal
-|      Customer oleh pembayaran.php, sesuai metode pembayaran.
+|   4. Bagian Customer dari biaya tambahan IKUT DITAGIHKAN hanya jika
+|      PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN = true. Saat ini false: Customer
+|      membayar harga paket + Biaya Admin + VAT (dihitung pembayaran.php).
+|      Pembagian tetap dihitung untuk pembukuan.
+|   5. billing.php dan pembayaran.php sama-sama memakai billingCustomerDue()
+|      dan billingIsPayableStatus() dari file ini, supaya nominal dan status
+|      tagihan yang tampil selalu sama dengan yang dibayar.
 |
-| Contoh harga paket Rp125.000:
-|   biaya tambahan 20%            = Rp25.000
-|   ditanggung Customer (50%)     = Rp12.500
-|   ditanggung Internal (50%)     = Rp12.500
-|   subtotal Customer             = Rp137.500
-|   + biaya layanan pembayaran    = sesuai metode (mis. Rp1.688)
-|   total pembayaran Customer     = Rp139.188
+| Contoh harga paket Rp125.000 (PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN = false):
+|   biaya tambahan 20%            = Rp25.000  (pembukuan)
+|   ditanggung Customer (50%)     = Rp12.500  (pembukuan, tidak ditagihkan)
+|   ditanggung Internal (50%)     = Rp12.500  (pembukuan)
+|   ditagihkan ke Customer        = Rp125.000
+|   + Biaya Admin + VAT           = sesuai metode (mis. QRIS 2,055% = Rp2.569)
+|   total pembayaran Customer     = Rp127.569
 |
 | Semua nominal dibulatkan ke rupiah terdekat. Bagian Internal =
 | total biaya tambahan - bagian Customer, sehingga jumlahnya selalu pas.
@@ -41,6 +45,11 @@ if (!defined('BILLING_EXTRA_CHARGES')) {
 
 if (!defined('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT')) {
     define('BILLING_EXTRA_CUSTOMER_SHARE_PERCENT', 50);
+}
+
+if (!defined('PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN')) {
+    /* true = bagian Customer dari biaya tambahan ikut ditagihkan. */
+    define('PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN', false);
 }
 
 if (!function_exists('billingCharges')) {
@@ -108,5 +117,25 @@ if (!function_exists('billingPercentLabel')) {
         $persen = (float) $persen;
 
         return rtrim(rtrim(number_format($persen, 2, ',', ''), '0'), ',');
+    }
+}
+
+if (!function_exists('billingCustomerDue')) {
+    /** Nominal yang ditagihkan ke Customer (sebelum Biaya Admin + VAT). */
+    function billingCustomerDue(array $split): int
+    {
+        return (int) $split['harga_asli']
+            + (PEMBAYARAN_TAGIH_BIAYA_TAMBAHAN ? (int) $split['tambahan_customer'] : 0);
+    }
+}
+
+if (!function_exists('billingIsPayableStatus')) {
+    /** Status tagihan yang masih boleh dibayar (termasuk yang terlambat). */
+    function billingIsPayableStatus($status): bool
+    {
+        return in_array(strtolower(trim((string) $status)), [
+            'unpaid', 'pending', 'overdue',
+            'belum bayar', 'belum dibayar', 'terlambat',
+        ], true);
     }
 }

@@ -18,11 +18,14 @@ if (session_status() === PHP_SESSION_NONE) {
 
 /* Helper akun (OTP, nomor telepon, password, CID) yang sama dengan register.php.
    Dimuat SEBELUM config/app.php agar tidak ada fungsi yang dobel. */
-foreach (['database.php', 'otp.php', 'cid.php'] as $cfgPart) {
+foreach (['database.php', 'otp.php'] as $cfgPart) {
     if (is_file(__DIR__ . '/config/' . $cfgPart)) {
         require_once __DIR__ . '/config/' . $cfgPart;
     }
 }
+/* cid.php WAJIB ada. Kalau hilang, lebih baik halaman error daripada
+   pelanggan terdaftar tanpa CID (tidak bisa bayar & tidak cocok ke billing). */
+require_once __DIR__ . '/config/cid.php';
 $cfgFile = __DIR__ . '/config/app.php';
 if (is_file($cfgFile)) {
     require_once $cfgFile;
@@ -393,7 +396,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $st->close();
                     if ($customerId <= 0) throw new RuntimeException('Gagal mendapatkan ID customer.');
 
-                    $customerCid = function_exists('yn_cid_issue') ? (string) yn_cid_issue($dbConn, $customerId, 'registrasi') : '';
+                    // CID dibuat di transaksi yang sama: kalau langkah lain gagal, nomor CID ikut batal.
+                    $customerCid = yn_cid_issue($dbConn, $customerId, 'registrasi');
                     if ($otpWajib && function_exists('otp_mark_registration')) {
                         otp_mark_registration($dbConn, $userId);
                     }
