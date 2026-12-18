@@ -421,7 +421,44 @@ $isLive = $lastReadingTs !== false
     && $lastReadingTs >= time() - 300;
 
 $telemetryState = $isLive ? 'is-live' : ($lastReadingTs !== false ? 'is-historical' : 'is-unavailable');
-$telemetryLabel = $isLive ? 'LIVE' : ($lastReadingTs !== false ? 'HISTORIS' : 'BELUM TERSEDIA');
+$telemetryLabel = $isLive ? 'BARU DIUKUR' : ($lastReadingTs !== false ? 'RIWAYAT' : 'BELUM ADA DATA');
+/* Bagian yang ditampilkan:
+   - layanan belum aktif  -> pesan status + kartu paket saja
+   - aktif, belum pernah ada pengukuran -> kartu real-time + info singkat riwayat
+   - aktif & ada pengukuran -> kartu real-time + riwayat lengkap */
+$isActive = $statusLangganan === 'active';
+$showHistory = $isActive && $hasUsageSchema && $lastReadingTs !== false;
+
+$inactiveState = match ($statusLangganan) {
+    'pending' => [
+        'icon' => 'bi-hourglass-split', 'class' => 'pending-state', 'label' => 'Menunggu aktivasi',
+        'title' => 'Layanan kamu sedang menunggu aktivasi',
+        'text' => 'Informasi perangkat dan kecepatan internet akan tampil di halaman ini setelah pemasangan selesai dan layanan aktif.',
+        'href' => 'installation.php', 'button_icon' => 'bi-geo-alt-fill', 'button' => 'Lihat status pemasangan',
+    ],
+    'suspended' => [
+        'icon' => 'bi-pause-circle-fill', 'class' => 'suspended-state', 'label' => 'Layanan ditangguhkan',
+        'title' => 'Layanan internet kamu sedang ditangguhkan',
+        'text' => 'Informasi koneksi akan tampil kembali setelah layanan aktif. Cek tagihan kamu atau hubungi Customer Service untuk bantuan.',
+        'href' => 'billing.php', 'button_icon' => 'bi-receipt', 'button' => 'Lihat tagihan',
+    ],
+    'terminated' => [
+        'icon' => 'bi-x-circle-fill', 'class' => 'terminated-state', 'label' => 'Layanan berakhir',
+        'title' => 'Layanan internet kamu sudah berakhir',
+        'text' => 'Hubungi Customer Service jika ingin berlangganan kembali.',
+        'href' => 'chat.php', 'button_icon' => 'bi-headset', 'button' => 'Hubungi Customer Service',
+    ],
+    default => [
+        'icon' => 'bi-box-seam', 'class' => 'subscription-state', 'label' => 'Belum berlangganan',
+        'title' => 'Kamu belum berlangganan internet YESNET',
+        'text' => 'Pilih paket internet terlebih dahulu. Informasi koneksi akan tampil di sini setelah layanan aktif.',
+        'href' => '../paket.php?mode=direct', 'button_icon' => 'bi-box-seam-fill', 'button' => 'Pilih paket internet',
+    ],
+};
+
+$historyStatusText = $isLive
+    ? 'Ada pengukuran dalam 5 menit terakhir'
+    : ($lastReadingTs !== false ? 'Tersedia' : 'Belum ada pengukuran');
 
 /*
 |--------------------------------------------------------------------------
@@ -593,59 +630,8 @@ $chartPayload = [
 <script defer src="assets/js/portal-ui.js"></script>
 
     <!-- Usage CSS (khusus halaman ini) -->
-    <link rel="stylesheet" href="assets/css/usage.css?v=6">
+    <link rel="stylesheet" href="assets/css/usage.css?v=7">
 
-    <style>
-        /* ---------- Perangkat & bandwidth real-time ---------- */
-        .live-card { margin-bottom: 22px; }
-        .live-device-grid {
-            display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 12px; margin: 4px 0 18px;
-        }
-        .live-device-item {
-            display: flex; align-items: center; gap: 12px; min-width: 0;
-            padding: 14px; border-radius: 14px;
-            border: 1px solid rgba(100, 116, 139, .16);
-            background: rgba(100, 116, 139, .05);
-        }
-        .live-device-icon {
-            flex: none; width: 40px; height: 40px; border-radius: 12px;
-            display: grid; place-items: center; font-size: 1.1rem;
-        }
-        .live-device-icon.blue   { color: #2563eb; background: rgba(37, 99, 235, .12); }
-        .live-device-icon.purple { color: #8b5cf6; background: rgba(139, 92, 246, .12); }
-        .live-device-icon.green  { color: #16a34a; background: rgba(22, 163, 74, .12); }
-        .live-device-icon.orange { color: #ea580c; background: rgba(234, 88, 12, .12); }
-        .live-device-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
-        .live-device-text span { font-size: .75rem; opacity: .65; }
-        .live-device-text strong {
-            font-size: 1rem; font-weight: 800;
-            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        }
-        .live-device-text strong.is-mono {
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-            letter-spacing: .03em;
-        }
-        .live-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
-        .live-rate {
-            padding: 14px 16px; border-radius: 14px;
-            border: 1px solid rgba(100, 116, 139, .16);
-        }
-        .live-rate span { display: flex; align-items: center; gap: 6px; font-size: .8rem; opacity: .7; }
-        .live-rate strong { display: block; margin-top: 4px; font-size: 1.9rem; font-weight: 900; letter-spacing: -.5px; line-height: 1.1; }
-        .live-rate small { font-size: .85rem; font-weight: 700; opacity: .6; margin-left: 4px; }
-        .live-rate.download strong { color: #2563eb; }
-        .live-rate.upload strong { color: #8b5cf6; }
-        .live-chart-container { position: relative; height: 220px; }
-        .live-message { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: .82rem; opacity: .75; }
-        .live-message[hidden] { display: none; }
-        .live-status.is-offline span:first-child { background: #ef4444; }
-        @media (max-width: 1100px) { .live-device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-        @media (max-width: 560px) {
-            .live-device-grid, .live-rates { grid-template-columns: 1fr; }
-            .live-rate strong { font-size: 1.6rem; }
-        }
-    </style>
 
 </head>
 
@@ -855,42 +841,40 @@ $chartPayload = [
 
         <div class="dashboard-content">
 
-            <!-- ==========================================                 HEADER HALAMAN + FILTER RENTANG
+            <!-- ==========================================
+                 HEADER HALAMAN
             ================================================== -->
 
-            <div class="section-title-row usage-head">
-
+            <div class="section-title-row usage-head usage-intro">
                 <div>
-                    <span class="section-kicker">MONITORING</span>
-                    <h2>Pemakaian Internet</h2>
+                    <span class="section-kicker">INTERNET SAYA</span>
+                    <h2>Koneksi internet kamu</h2>
+                    <p>
+                        <?php if (!$isActive): ?>
+                            Detail koneksi internet kamu akan tampil di halaman ini setelah layanan aktif.
+                        <?php elseif ($showHistory): ?>
+                            Bagian <strong>Kondisi sekarang</strong> menampilkan keadaan koneksi saat ini.
+                            Bagian <strong>Riwayat kecepatan</strong> di bawahnya merangkum hasil pengukuran sebelumnya.
+                        <?php else: ?>
+                            Halaman ini menampilkan perangkat dan kecepatan koneksi internet kamu saat ini.
+                        <?php endif; ?>
+                    </p>
                 </div>
-
-                <nav class="range-tabs" aria-label="Rentang waktu">
-                    <?php foreach ($allowedRanges as $option): ?>
-                        <a
-                            href="usage.php?range=<?= $option; ?>"
-                            class="range-tab <?= $range === $option ? 'active' : ''; ?>"
-                            <?= $range === $option ? 'aria-current="true"' : ''; ?>
-                        ><?= $option; ?> hari</a>
-                    <?php endforeach; ?>
-                </nav>
-
             </div>
-
-            <!-- ==========================================                 STATISTIK
-            ================================================== -->
 
             <!-- ==========================================
                  PERANGKAT & BANDWIDTH REAL-TIME
             ================================================== -->
 
+            <?php if ($isActive): ?>
+
             <section class="dashboard-card live-card" id="liveCard" aria-labelledby="liveCardTitle">
 
                 <div class="card-heading">
                     <div>
-                        <span class="card-kicker">REAL-TIME</span>
-                        <h3 id="liveCardTitle">Perangkat &amp; Bandwidth</h3>
-                        <p>Diperbarui otomatis setiap <?= (int) round($livePollMs / 1000); ?> detik langsung dari jaringan YESNET.</p>
+                        <span class="card-kicker">KONDISI SEKARANG</span>
+                        <h3 id="liveCardTitle">Perangkat &amp; kecepatan saat ini</h3>
+                        <p>Langsung dari jaringan YESNET, diperbarui otomatis setiap <?= (int) round($livePollMs / 1000); ?> detik. Kecepatan di sini adalah pemakaian yang sedang berjalan, bukan batas kecepatan paket.</p>
                     </div>
 
                     <div class="live-status is-unavailable" id="liveStatus">
@@ -959,22 +943,57 @@ $chartPayload = [
 
             <?php include __DIR__ . '/device_card.php'; ?>
 
+            <?php endif; ?>
+
+            <?php if ($showHistory): ?>
+
+            <!-- ==========================================
+                 RIWAYAT KECEPATAN + PILIHAN PERIODE
+            ================================================== -->
+
+            <div class="section-title-row usage-head history-head" id="riwayat">
+
+                <div>
+                    <span class="section-kicker">RIWAYAT</span>
+                    <h2>Riwayat kecepatan</h2>
+                    <p>
+                        Rata-rata hasil pengukuran kecepatan dalam
+                        <strong><?= (int) $range; ?> hari terakhir</strong>.
+                        Pilih periode untuk melihat riwayat yang lebih pendek atau lebih panjang.
+                    </p>
+                </div>
+
+                <div class="history-period">
+                    <span class="history-period-label" id="historyPeriodLabel">Tampilkan riwayat:</span>
+                    <nav class="range-tabs" aria-labelledby="historyPeriodLabel">
+                        <?php foreach ($allowedRanges as $option): ?>
+                            <a
+                                href="usage.php?range=<?= $option; ?>#riwayat"
+                                class="range-tab <?= $range === $option ? 'active' : ''; ?>"
+                                <?= $range === $option ? 'aria-current="true"' : ''; ?>
+                            ><?= $option; ?> hari terakhir</a>
+                        <?php endforeach; ?>
+                    </nav>
+                </div>
+
+            </div>
+
             <div class="stats-grid">
 
                 <div class="stat-card">
                     <div class="stat-top">
                         <div class="stat-icon blue"><i class="bi bi-arrow-down-circle-fill"></i></div>
-                        <span class="stat-tag">RATA-RATA</span>
+                        <span class="stat-tag"><?= (int) $range; ?> HARI</span>
                     </div>
                     <div class="stat-value">
                         <?= $avgDownload !== null ? formatAngka($avgDownload, 1) : '—'; ?>
                         <small>Mbps</small>
                     </div>
-                    <div class="stat-label">Kecepatan download</div>
+                    <div class="stat-label">Rata-rata download</div>
                     <div class="stat-bottom">
                         <span>
                             <i class="bi bi-arrow-up-short"></i>
-                            Puncak <?= $maxDownload !== null ? formatAngka($maxDownload, 1) . ' Mbps' : '—'; ?>
+                            Tertinggi <?= $maxDownload !== null ? formatAngka($maxDownload, 1) . ' Mbps' : '—'; ?>
                         </span>
                     </div>
                 </div>
@@ -982,17 +1001,17 @@ $chartPayload = [
                 <div class="stat-card">
                     <div class="stat-top">
                         <div class="stat-icon purple"><i class="bi bi-arrow-up-circle-fill"></i></div>
-                        <span class="stat-tag">RATA-RATA</span>
+                        <span class="stat-tag"><?= (int) $range; ?> HARI</span>
                     </div>
                     <div class="stat-value">
                         <?= $avgUpload !== null ? formatAngka($avgUpload, 1) : '—'; ?>
                         <small>Mbps</small>
                     </div>
-                    <div class="stat-label">Kecepatan upload</div>
+                    <div class="stat-label">Rata-rata upload</div>
                     <div class="stat-bottom">
                         <span>
                             <i class="bi bi-arrow-up-short"></i>
-                            Puncak <?= $maxUpload !== null ? formatAngka($maxUpload, 1) . ' Mbps' : '—'; ?>
+                            Tertinggi <?= $maxUpload !== null ? formatAngka($maxUpload, 1) . ' Mbps' : '—'; ?>
                         </span>
                     </div>
                 </div>
@@ -1000,13 +1019,13 @@ $chartPayload = [
                 <div class="stat-card">
                     <div class="stat-top">
                         <div class="stat-icon green"><i class="bi bi-activity"></i></div>
-                        <span class="stat-tag green">RATA-RATA</span>
+                        <span class="stat-tag green"><?= (int) $range; ?> HARI</span>
                     </div>
                     <div class="stat-value">
                         <?= $avgPing !== null ? formatAngka($avgPing, 0) : '—'; ?>
                         <small>ms</small>
                     </div>
-                    <div class="stat-label">Latensi (ping)</div>
+                    <div class="stat-label">Rata-rata ping <small>(makin kecil makin baik)</small></div>
                     <div class="stat-bottom">
                         <span>
                             <i class="bi bi-arrow-down-short"></i>
@@ -1021,18 +1040,21 @@ $chartPayload = [
                         <span class="stat-tag"><?= (int) $range; ?> HARI</span>
                     </div>
                     <div class="stat-value"><?= (int) $totalRecords; ?></div>
-                    <div class="stat-label">Pengukuran tercatat</div>
+                    <div class="stat-label">Jumlah pengukuran</div>
                     <div class="stat-bottom">
                         <span>
                             <i class="bi bi-calendar-check"></i>
-                            <?= (int) $daysWithData; ?> dari <?= (int) $range; ?> hari ada data
+                            Ada data di <?= (int) $daysWithData; ?> dari <?= (int) $range; ?> hari
                         </span>
                     </div>
                 </div>
 
             </div>
 
-            <!-- ==========================================                 GRID UTAMA
+            <?php endif; ?>
+
+            <!-- ==========================================
+                 GRID UTAMA
             ================================================== -->
 
             <div class="main-grid">
@@ -1040,14 +1062,45 @@ $chartPayload = [
                 <!-- KIRI -->
                 <div class="main-column">
 
+                    <?php if (!$isActive): ?>
+
+                    <section class="state-card <?= e($inactiveState['class']); ?> usage-state">
+                        <div class="state-icon"><i class="bi <?= e($inactiveState['icon']); ?>"></i></div>
+                        <span class="state-label"><?= e($inactiveState['label']); ?></span>
+                        <h2><?= e($inactiveState['title']); ?></h2>
+                        <p><?= e($inactiveState['text']); ?></p>
+                        <a href="<?= e($inactiveState['href']); ?>" class="state-button">
+                            <i class="bi <?= e($inactiveState['button_icon']); ?>"></i> <?= e($inactiveState['button']); ?>
+                        </a>
+                    </section>
+
+                    <?php elseif (!$showHistory): ?>
+
+                    <div class="dashboard-card history-empty-card">
+                        <div class="history-empty-icon"><i class="bi bi-graph-up-arrow"></i></div>
+                        <div>
+                            <span class="card-kicker">RIWAYAT KECEPATAN</span>
+                            <h3>Riwayat belum tersedia</h3>
+                            <p>
+                                Grafik dan rata-rata kecepatan akan muncul otomatis di sini setelah ada
+                                hasil pengukuran koneksi yang tersimpan.
+                            </p>
+                            <a href="speedtest.php" class="history-empty-link">
+                                <i class="bi bi-speedometer2"></i> Cek kecepatan dengan Speed Test
+                            </a>
+                        </div>
+                    </div>
+
+                    <?php else: ?>
+
                     <div class="dashboard-card bandwidth-card">
 
                         <div class="card-heading">
 
                             <div>
-                                <span class="card-kicker">NETWORK MONITORING</span>
-                                <h3>Performa Koneksi</h3>
-                                <p>Rata-rata kecepatan per hari selama <?= (int) $range; ?> hari terakhir.</p>
+                                <span class="card-kicker">RIWAYAT</span>
+                                <h3>Grafik kecepatan harian</h3>
+                                <p>Rata-rata kecepatan per hari selama <?= (int) $range; ?> hari terakhir. Garis putus-putus abu-abu adalah kecepatan paket kamu.</p>
                             </div>
 
                             <div class="live-status <?= e($telemetryState); ?>">
@@ -1117,11 +1170,13 @@ $chartPayload = [
                         </div>
 
                         <p class="telemetry-caption">
-                            Hari tanpa pengukuran dibiarkan kosong pada grafik.
+                            Hari tanpa pengukuran tidak diberi titik pada grafik.
                             Pengukuran terakhir: <?= e(formatWaktu($lastReadingAt)); ?>.
                         </p>
 
                     </div>
+
+                    <?php endif; ?>
 
                 </div>
 
@@ -1133,7 +1188,7 @@ $chartPayload = [
                         <div class="card-heading compact">
 
                             <div>
-                                <span class="card-kicker">SUBSCRIPTION</span>
+                                <span class="card-kicker">LANGGANAN</span>
                                 <h3>Paket Internet</h3>
                             </div>
 
@@ -1168,10 +1223,11 @@ $chartPayload = [
 
                         </div>
 
+                        <?php if ($showHistory): ?>
                         <div class="usage-meter">
 
                             <div class="usage-meter-head">
-                                <span>Rata-rata download dibanding paket</span>
+                                <span>Rata-rata download dibanding kecepatan paket</span>
                                 <strong>
                                     <?= $downloadVsPackage !== null ? formatAngka($downloadVsPackage, 0) . '%' : '—'; ?>
                                 </strong>
@@ -1194,6 +1250,7 @@ $chartPayload = [
                             </small>
 
                         </div>
+                        <?php endif; ?>
 
                         <!-- Tombol Paket Internet (menggantikan Upgrade Paket; posisi & gaya sama). -->
                         <a href="packages.php" class="full-outline-button">
@@ -1204,38 +1261,6 @@ $chartPayload = [
 
                     </div>
 
-                    <div class="dashboard-card usage-status-card">
-
-                        <div class="card-heading compact">
-                            <div>
-                                <span class="card-kicker">TELEMETRI</span>
-                                <h3>Status Data</h3>
-                            </div>
-                        </div>
-
-                        <ul class="usage-facts">
-
-                            <li>
-                                <i class="bi bi-broadcast"></i>
-                                <span>Status</span>
-                                <strong><?= e($telemetryLabel); ?></strong>
-                            </li>
-
-                            <li>
-                                <i class="bi bi-clock-history"></i>
-                                <span>Pembaruan terakhir</span>
-                                <strong><?= e(formatWaktu($lastReadingAt)); ?></strong>
-                            </li>
-
-                            <li>
-                                <i class="bi bi-shield-check"></i>
-                                <span>Status layanan</span>
-                                <strong><?= e($statusLabel); ?></strong>
-                            </li>
-
-                        </ul>
-
-                    </div>
 
                 </div>
 
@@ -1244,14 +1269,16 @@ $chartPayload = [
             <!-- ==========================================                 RIWAYAT PENGUKURAN
             ================================================== -->
 
+            <?php if ($showHistory): ?>
+
             <div class="dashboard-card usage-history">
 
                 <div class="card-heading compact">
 
                     <div>
-                        <span class="card-kicker">DATA PENGUKURAN</span>
-                        <h3>Riwayat Pengukuran</h3>
-                        <p>Hingga 15 pengukuran terbaru dalam <?= (int) $range; ?> hari terakhir.</p>
+                        <span class="card-kicker">RIWAYAT</span>
+                        <h3>Daftar pengukuran terakhir</h3>
+                        <p>Hingga 15 hasil pengukuran terbaru dalam <?= (int) $range; ?> hari terakhir.</p>
                     </div>
 
                     <a href="speedtest.php" class="view-all">
@@ -1270,7 +1297,7 @@ $chartPayload = [
                                 <th>Download</th>
                                 <th>Upload</th>
                                 <th>Ping</th>
-                                <th>Dari paket</th>
+                                <th>% dari paket</th>
                             </tr>
                         </thead>
 
@@ -1320,7 +1347,7 @@ $chartPayload = [
                                         <strong><?= $pg !== null ? formatAngka($pg, 0) . ' ms' : '—'; ?></strong>
                                     </td>
 
-                                    <td data-label="Dari paket">
+                                    <td data-label="% dari paket">
                                         <?= $pct !== null ? formatAngka($pct, 0) . '%' : '—'; ?>
                                     </td>
                                 </tr>
@@ -1337,14 +1364,22 @@ $chartPayload = [
 
             </div>
 
+            <?php endif; ?>
+
+            <?php if ($isActive): ?>
             <div class="usage-note">
                 <i class="bi bi-info-circle"></i>
                 <span>
-                    Data berasal dari hasil pengukuran koneksi yang tersimpan di sistem.
-                    Volume pemakaian harian atau bulanan (GB) belum tersedia, sehingga halaman ini
-                    hanya menampilkan kecepatan dan latensi.
+                    <strong>Kondisi sekarang</strong> diambil langsung dari jaringan YESNET.
+                    <?php if ($showHistory): ?>
+                        <strong>Riwayat kecepatan</strong> berasal dari hasil pengukuran yang tersimpan,
+                        misalnya dari Speed Test.
+                    <?php endif; ?>
+                    Jumlah kuota terpakai (GB) belum ditampilkan di halaman ini.
                 </span>
             </div>
+
+            <?php endif; ?>
 
             <footer class="dashboard-footer">
                 <span>© <?= date('Y'); ?> YESNET</span>
@@ -1710,16 +1745,18 @@ document.addEventListener('DOMContentLoaded', function () {
         liveTimer = window.setTimeout(liveRefresh, delay);
     }
 
-    document.addEventListener('visibilitychange', function () {
-        if (document.hidden) {
-            window.clearTimeout(liveTimer);
-        } else {
-            liveRefresh();
-        }
-    });
+    if (document.getElementById('liveCard')) {
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) {
+                window.clearTimeout(liveTimer);
+            } else {
+                liveRefresh();
+            }
+        });
 
-    window.setInterval(liveRenderUptime, 1000);
-    liveRefresh();
+        window.setInterval(liveRenderUptime, 1000);
+        liveRefresh();
+    }
 
     /*
     |----------------------------------------------------------------------

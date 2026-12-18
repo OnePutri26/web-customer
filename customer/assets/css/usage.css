@@ -33,7 +33,7 @@
     align-items: center;
     border-radius: 8px;
     color: #64748b;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     transition: .2s ease;
 }
@@ -80,20 +80,21 @@
 }
 
 .usage-head ~ .main-grid .chart-summary strong {
-    font-size: 13px;
+    font-size: 15px;
 }
 
 .usage-head ~ .main-grid .chart-summary span,
 .usage-head ~ .main-grid .chart-summary small {
-    font-size: 8px;
+    font-size: 11px;
 }
 
 .card-heading h3 {
-    font-size: 13px;
+    font-size: 15px;
 }
 
 .card-heading p {
-    font-size: 9px;
+    font-size: 12px;
+    line-height: 1.5;
 }
 
 
@@ -110,7 +111,7 @@
 }
 
 .usage-package-info > span {
-    font-size: 8px;
+    font-size: 11px;
 }
 
 .usage-package-info h4 {
@@ -123,21 +124,28 @@
 
 .usage-package-info .package-speed span,
 .usage-package-info .package-price span {
-    font-size: 9px;
-}
-
-.usage-package-info .package-price strong {
     font-size: 11px;
 }
 
+.usage-package-info .package-price strong {
+    font-size: 14px;
+}
+
+/* Label status layanan (mis. "Menunggu Aktivasi") */
+.dashboard-page .card-heading .status-pill,
 .status-pill {
-    padding: 5px 9px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
     border-radius: 999px;
     color: #9a6700;
     background: #fff7e6;
-    font-size: 8px;
+    font-size: 11px;
     font-weight: 800;
-    letter-spacing: .04em;
+    letter-spacing: .02em;
+    line-height: 1.2;
+    white-space: nowrap;
 }
 
 
@@ -162,7 +170,7 @@
 
 .usage-meter-head span {
     color: #718096;
-    font-size: 9px;
+    font-size: 12px;
     font-weight: 600;
 }
 
@@ -192,50 +200,8 @@
     display: block;
     margin-top: 8px;
     color: #94a3b8;
-    font-size: 8px;
+    font-size: 11px;
     line-height: 1.5;
-}
-
-
-/* =========================================================
-   STATUS DATA
-========================================================= */
-
-.usage-facts {
-    margin: 14px 0 0;
-    padding: 0;
-    display: grid;
-    gap: 7px;
-    list-style: none;
-}
-
-.usage-facts li {
-    padding: 9px 10px;
-    display: grid;
-    grid-template-columns: 18px 1fr;
-    column-gap: 8px;
-    row-gap: 2px;
-    align-items: center;
-    border-radius: 9px;
-    background: #f8fafc;
-}
-
-.usage-facts i {
-    grid-row: span 2;
-    color: var(--primary);
-    font-size: 13px;
-}
-
-.usage-facts span {
-    color: #94a3b8;
-    font-size: 8px;
-    font-weight: 600;
-}
-
-.usage-facts strong {
-    color: #263246;
-    font-size: 10px;
-    font-weight: 800;
 }
 
 
@@ -266,7 +232,7 @@
     padding: 0 12px 10px;
     border-bottom: 1px solid #edf1f5;
     color: #a0aaba;
-    font-size: 8px;
+    font-size: 11px;
     font-weight: 800;
     letter-spacing: .06em;
     text-align: left;
@@ -278,7 +244,7 @@
     padding: 13px 12px;
     border-bottom: 1px solid #f1f3f7;
     color: #64748b;
-    font-size: 10px;
+    font-size: 13px;
     white-space: nowrap;
 }
 
@@ -328,14 +294,14 @@
 .usage-empty strong {
     display: block;
     color: #64748b;
-    font-size: 11px;
+    font-size: 13px;
 }
 
 .usage-empty span {
     display: block;
     margin-top: 4px;
     color: #a0aaba;
-    font-size: 9px;
+    font-size: 12px;
 }
 
 
@@ -361,7 +327,7 @@
 
 .usage-note span {
     color: #64748b;
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.6;
 }
 
@@ -372,7 +338,6 @@
 
 .dashboard-page[data-theme="dark"] .range-tabs,
 .dashboard-page[data-theme="dark"] .usage-meter,
-.dashboard-page[data-theme="dark"] .usage-facts li,
 .dashboard-page[data-theme="dark"] .usage-note {
     border-color: #2b3a51;
     background: #172437;
@@ -397,7 +362,6 @@
 }
 
 .dashboard-page[data-theme="dark"] .usage-meter-head strong,
-.dashboard-page[data-theme="dark"] .usage-facts strong,
 .dashboard-page[data-theme="dark"] .usage-table td strong,
 .dashboard-page[data-theme="dark"] .usage-empty strong,
 .dashboard-page[data-theme="dark"] .section-title-row h2,
@@ -407,7 +371,6 @@
 
 .dashboard-page[data-theme="dark"] .usage-meter-head span,
 .dashboard-page[data-theme="dark"] .usage-meter small,
-.dashboard-page[data-theme="dark"] .usage-facts span,
 .dashboard-page[data-theme="dark"] .usage-table td,
 .dashboard-page[data-theme="dark"] .usage-note span,
 .dashboard-page[data-theme="dark"] .usage-empty span,
@@ -436,9 +399,31 @@
     color: #b9a2fb;
 }
 
-.dashboard-page[data-theme="dark"] .status-pill {
+.dashboard-page[data-theme="dark"] .status-pill,
+.dashboard-page[data-theme="dark"] .card-heading .status-pill {
     color: #f0c36a;
     background: #3a2f16;
+}
+
+/* Kotak kecepatan paket (sebelumnya putih di tema gelap) */
+.dashboard-page[data-theme="dark"] .usage-package-info .package-speed {
+    border-color: #2b3a51;
+    background: #172437;
+    box-shadow: none;
+}
+
+.dashboard-page[data-theme="dark"] .usage-package-info .package-speed strong {
+    color: #8bb7ff;
+}
+
+.dashboard-page[data-theme="dark"] .usage-package-info .package-speed span,
+.dashboard-page[data-theme="dark"] .usage-package-info > span {
+    color: #9cadc2;
+}
+
+.dashboard-page[data-theme="dark"] .usage-package-info h4,
+.dashboard-page[data-theme="dark"] .usage-package-info .package-price strong {
+    color: #e7eef9;
 }
 
 .dashboard-page[data-theme="dark"] .full-outline-button {
@@ -450,6 +435,117 @@
 .dashboard-page[data-theme="dark"] .full-outline-button:hover {
     background: #182538;
 }
+
+
+
+/* =========================================================
+   KONDISI SEKARANG (kartu real-time) & RIWAYAT
+   Dipindahkan dari <style> di usage.php.
+========================================================= */
+
+/* ---------- Perangkat & bandwidth real-time ---------- */
+.live-card { margin-bottom: 22px; }
+
+/* ---------- Penjelasan halaman & pilihan periode riwayat ---------- */
+.usage-intro p, .history-head p { margin: 6px 0 0; max-width: 640px; font-size: .88rem; line-height: 1.55; opacity: .72; }
+.history-head { margin-top: 30px; align-items: flex-end; flex-wrap: wrap; gap: 14px; scroll-margin-top: 90px; }
+.history-period { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.history-period-label { font-size: .78rem; font-weight: 700; opacity: .65; }
+.stat-label small { font-weight: 500; opacity: .7; }
+
+/* ---------- Riwayat belum tersedia & status layanan ---------- */
+.history-empty-card { display: flex; align-items: flex-start; gap: 16px; }
+.history-empty-icon {
+    flex: none; width: 46px; height: 46px; border-radius: 14px;
+    display: grid; place-items: center; font-size: 1.25rem;
+    color: #2563eb; background: rgba(37, 99, 235, .12);
+}
+.history-empty-card h3 { margin: 4px 0 6px; }
+.history-empty-card p { margin: 0 0 12px; font-size: .88rem; line-height: 1.55; opacity: .72; }
+.history-empty-link { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: .88rem; color: #2563eb; text-decoration: none; }
+.history-empty-link:hover { text-decoration: underline; }
+.usage-state { margin: 0; height: 100%; }
+@media (max-width: 640px) {
+    .history-period { align-items: stretch; width: 100%; }
+    .history-period .range-tabs { display: flex; width: 100%; }
+    .history-period .range-tab { flex: 1; text-align: center; white-space: normal; line-height: 1.25; }
+}
+.live-device-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px; margin: 4px 0 18px;
+}
+.live-device-item {
+    display: flex; align-items: center; gap: 12px; min-width: 0;
+    padding: 14px; border-radius: 14px;
+    border: 1px solid rgba(100, 116, 139, .16);
+    background: rgba(100, 116, 139, .05);
+}
+.live-device-icon {
+    flex: none; width: 40px; height: 40px; border-radius: 12px;
+    display: grid; place-items: center; font-size: 1.1rem;
+}
+.live-device-icon.blue   { color: #2563eb; background: rgba(37, 99, 235, .12); }
+.live-device-icon.purple { color: #8b5cf6; background: rgba(139, 92, 246, .12); }
+.live-device-icon.green  { color: #16a34a; background: rgba(22, 163, 74, .12); }
+.live-device-icon.orange { color: #ea580c; background: rgba(234, 88, 12, .12); }
+.live-device-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.live-device-text span { font-size: .75rem; opacity: .65; }
+.live-device-text strong {
+    font-size: 1rem; font-weight: 800;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.live-device-text strong.is-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: .03em;
+}
+.live-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.live-rate {
+    padding: 14px 16px; border-radius: 14px;
+    border: 1px solid rgba(100, 116, 139, .16);
+}
+.live-rate span { display: flex; align-items: center; gap: 6px; font-size: .8rem; opacity: .7; }
+.live-rate strong { display: block; margin-top: 4px; font-size: 1.9rem; font-weight: 900; letter-spacing: -.5px; line-height: 1.1; }
+.live-rate small { font-size: .85rem; font-weight: 700; opacity: .6; margin-left: 4px; }
+.live-rate.download strong { color: #2563eb; }
+.live-rate.upload strong { color: #8b5cf6; }
+.live-chart-container { position: relative; height: 220px; }
+.live-message { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: .82rem; opacity: .75; }
+.live-message[hidden] { display: none; }
+.live-status.is-offline span:first-child { background: #ef4444; }
+@media (max-width: 1100px) { .live-device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+    .live-device-grid, .live-rates { grid-template-columns: 1fr; }
+    .live-rate strong { font-size: 1.6rem; }
+}
+
+.live-message[hidden] { display: none; }
+
+/* Tema gelap untuk kartu real-time & riwayat */
+.dashboard-page[data-theme="dark"] .live-device-item,
+.dashboard-page[data-theme="dark"] .live-rate {
+    border-color: #2b3a51;
+    background: #172437;
+}
+
+.dashboard-page[data-theme="dark"] .live-device-text strong,
+.dashboard-page[data-theme="dark"] .history-empty-card h3 {
+    color: #e7eef9;
+}
+
+.dashboard-page[data-theme="dark"] .live-device-text span,
+.dashboard-page[data-theme="dark"] .live-rate span,
+.dashboard-page[data-theme="dark"] .live-message,
+.dashboard-page[data-theme="dark"] .history-empty-card p,
+.dashboard-page[data-theme="dark"] .usage-intro p,
+.dashboard-page[data-theme="dark"] .history-head p,
+.dashboard-page[data-theme="dark"] .history-period-label {
+    color: #9cadc2;
+    opacity: 1;
+}
+
+.dashboard-page[data-theme="dark"] .live-rate.download strong { color: #7fb0ff; }
+.dashboard-page[data-theme="dark"] .live-rate.upload strong { color: #b9a2fb; }
+.dashboard-page[data-theme="dark"] .history-empty-link { color: #8bb7ff; }
 
 
 /* =========================================================
@@ -515,7 +611,8 @@
 @media (prefers-reduced-motion: reduce) {
 
     .usage-meter-track span,
-    .range-tab {
+    .range-tab,
+    .history-empty-link {
         transition: none;
     }
 
