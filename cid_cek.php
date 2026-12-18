@@ -13,13 +13,24 @@
 
 // Kunci lama 'yesnet-cek' sudah publik di repository; kini memakai
 // YESNET_DIAGNOSTICS_KEY dari environment server (app/helpers/diagnostics_guard.php).
-require_once __DIR__ . '/app/helpers/diagnostics_guard.php';
-yesnetRequireDiagnosticsAccess();
-
+// --- Bagian awal: tampilkan masalah sebagai teks, bukan layar "HTTP ERROR 500" ---
 header('Content-Type: text/plain; charset=utf-8');
 header('Cache-Control: no-store');
 ini_set('display_errors', '1');
 error_reporting(E_ALL);
+
+if (PHP_VERSION_ID < 80000) {
+    exit('[GAGAL] Versi PHP server ' . PHP_VERSION . '. Script YesNet butuh PHP 8.0 atau lebih baru.' . "\n"
+        . '        Ubah di cPanel → "Select PHP Version" / "MultiPHP Manager".' . "\n");
+}
+
+$guardFile = __DIR__ . '/app/helpers/diagnostics_guard.php';
+if (!is_file($guardFile)) {
+    exit("[GAGAL] File app/helpers/diagnostics_guard.php belum ada di server.\n"
+        . "        Upload diagnostics_guard.php ke folder app/helpers/ (buat foldernya jika belum ada).\n");
+}
+require_once $guardFile;
+yesnetRequireDiagnosticsAccess();
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 $ok = 0;
