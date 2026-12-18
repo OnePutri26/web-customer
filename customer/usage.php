@@ -541,6 +541,17 @@ $avatar = strtoupper(substr(trim($nama) ?: 'C', 0, 1));
 
 $currentPage = basename($_SERVER['PHP_SELF']);
 
+/*
+|--------------------------------------------------------------------------
+| DATA REAL-TIME (MAC, uptime, bandwidth) — diambil via usage_live.php
+|--------------------------------------------------------------------------
+*/
+
+$liveConfigFile = __DIR__ . '/../config/mikrotik.php';
+$liveConfig = is_file($liveConfigFile) ? (require $liveConfigFile) : [];
+$livePollMs = is_array($liveConfig) ? (int) ($liveConfig['poll_interval_ms'] ?? 3000) : 3000;
+$livePollMs = max(2000, min(60000, $livePollMs));
+
 $chartPayload = [
     'labels'   => $chartLabels,
     'download' => $chartDownload,
@@ -583,6 +594,58 @@ $chartPayload = [
 
     <!-- Usage CSS (khusus halaman ini) -->
     <link rel="stylesheet" href="assets/css/usage.css?v=6">
+
+    <style>
+        /* ---------- Perangkat & bandwidth real-time ---------- */
+        .live-card { margin-bottom: 22px; }
+        .live-device-grid {
+            display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px; margin: 4px 0 18px;
+        }
+        .live-device-item {
+            display: flex; align-items: center; gap: 12px; min-width: 0;
+            padding: 14px; border-radius: 14px;
+            border: 1px solid rgba(100, 116, 139, .16);
+            background: rgba(100, 116, 139, .05);
+        }
+        .live-device-icon {
+            flex: none; width: 40px; height: 40px; border-radius: 12px;
+            display: grid; place-items: center; font-size: 1.1rem;
+        }
+        .live-device-icon.blue   { color: #2563eb; background: rgba(37, 99, 235, .12); }
+        .live-device-icon.purple { color: #8b5cf6; background: rgba(139, 92, 246, .12); }
+        .live-device-icon.green  { color: #16a34a; background: rgba(22, 163, 74, .12); }
+        .live-device-icon.orange { color: #ea580c; background: rgba(234, 88, 12, .12); }
+        .live-device-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+        .live-device-text span { font-size: .75rem; opacity: .65; }
+        .live-device-text strong {
+            font-size: 1rem; font-weight: 800;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .live-device-text strong.is-mono {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            letter-spacing: .03em;
+        }
+        .live-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+        .live-rate {
+            padding: 14px 16px; border-radius: 14px;
+            border: 1px solid rgba(100, 116, 139, .16);
+        }
+        .live-rate span { display: flex; align-items: center; gap: 6px; font-size: .8rem; opacity: .7; }
+        .live-rate strong { display: block; margin-top: 4px; font-size: 1.9rem; font-weight: 900; letter-spacing: -.5px; line-height: 1.1; }
+        .live-rate small { font-size: .85rem; font-weight: 700; opacity: .6; margin-left: 4px; }
+        .live-rate.download strong { color: #2563eb; }
+        .live-rate.upload strong { color: #8b5cf6; }
+        .live-chart-container { position: relative; height: 220px; }
+        .live-message { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: .82rem; opacity: .75; }
+        .live-message[hidden] { display: none; }
+        .live-status.is-offline span:first-child { background: #ef4444; }
+        @media (max-width: 1100px) { .live-device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 560px) {
+            .live-device-grid, .live-rates { grid-template-columns: 1fr; }
+            .live-rate strong { font-size: 1.6rem; }
+        }
+    </style>
 
 </head>
 
@@ -816,6 +879,83 @@ $chartPayload = [
 
             <!-- ==========================================                 STATISTIK
             ================================================== -->
+
+            <!-- ==========================================
+                 PERANGKAT & BANDWIDTH REAL-TIME
+            ================================================== -->
+
+            <section class="dashboard-card live-card" id="liveCard" aria-labelledby="liveCardTitle">
+
+                <div class="card-heading">
+                    <div>
+                        <span class="card-kicker">REAL-TIME</span>
+                        <h3 id="liveCardTitle">Perangkat &amp; Bandwidth</h3>
+                        <p>Diperbarui otomatis setiap <?= (int) round($livePollMs / 1000); ?> detik langsung dari jaringan YESNET.</p>
+                    </div>
+
+                    <div class="live-status is-unavailable" id="liveStatus">
+                        <span></span>
+                        <span id="liveStatusLabel">MEMUAT…</span>
+                    </div>
+                </div>
+
+                <div class="live-device-grid">
+
+                    <div class="live-device-item">
+                        <div class="live-device-icon blue"><i class="bi bi-cpu"></i></div>
+                        <div class="live-device-text">
+                            <span>MAC address</span>
+                            <strong class="is-mono" id="liveMac">—</strong>
+                        </div>
+                    </div>
+
+                    <div class="live-device-item">
+                        <div class="live-device-icon green"><i class="bi bi-clock-history"></i></div>
+                        <div class="live-device-text">
+                            <span>Uptime koneksi</span>
+                            <strong id="liveUptime">—</strong>
+                        </div>
+                    </div>
+
+                    <div class="live-device-item">
+                        <div class="live-device-icon purple"><i class="bi bi-hdd-network"></i></div>
+                        <div class="live-device-text">
+                            <span>Alamat IP</span>
+                            <strong class="is-mono" id="liveIp">—</strong>
+                        </div>
+                    </div>
+
+                    <div class="live-device-item">
+                        <div class="live-device-icon orange"><i class="bi bi-arrow-repeat"></i></div>
+                        <div class="live-device-text">
+                            <span>Pembaruan terakhir</span>
+                            <strong id="liveCheckedAt">—</strong>
+                        </div>
+                    </div>
+
+                </div>
+
+                <div class="live-rates">
+                    <div class="live-rate download">
+                        <span><i class="bi bi-arrow-down-circle-fill"></i> Download saat ini</span>
+                        <strong><span id="liveDownload">—</span><small id="liveDownloadUnit">Mbps</small></strong>
+                    </div>
+                    <div class="live-rate upload">
+                        <span><i class="bi bi-arrow-up-circle-fill"></i> Upload saat ini</span>
+                        <strong><span id="liveUpload">—</span><small id="liveUploadUnit">Mbps</small></strong>
+                    </div>
+                </div>
+
+                <div class="live-chart-container">
+                    <canvas id="liveChart" aria-label="Grafik bandwidth real-time" role="img"></canvas>
+                </div>
+
+                <p class="live-message" id="liveMessage" role="status" hidden>
+                    <i class="bi bi-info-circle"></i>
+                    <span id="liveMessageText"></span>
+                </p>
+
+            </section>
 
             <?php include __DIR__ . '/device_card.php'; ?>
 
@@ -1355,6 +1495,231 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
     }
+
+    /*
+    |----------------------------------------------------------------------
+    | PERANGKAT & BANDWIDTH REAL-TIME
+    |----------------------------------------------------------------------
+    */
+
+    const LIVE_POLL_MS = <?= (int) $livePollMs; ?>;
+    const LIVE_MAX_POINTS = 40;
+    const liveChartElement = document.getElementById('liveChart');
+    let liveChart = null;
+    let liveTimer = null;
+    let liveFailures = 0;
+    let liveRequestPending = false;
+    let liveUptimeBase = null;      // detik dari router
+    let liveUptimeReceivedAt = 0;   // Date.now() saat data diterima
+    let liveOnline = false;
+
+    function liveSetText(id, value) {
+        const el = document.getElementById(id);
+        if (el) { el.textContent = value; }
+    }
+
+    function liveFormatRate(bps) {
+        if (bps === null || bps === undefined || !Number.isFinite(Number(bps))) {
+            return { value: '—', unit: 'Mbps' };
+        }
+        const n = Number(bps);
+        if (n >= 1e9) { return { value: (n / 1e9).toLocaleString('id-ID', { maximumFractionDigits: 2 }), unit: 'Gbps' }; }
+        if (n >= 1e6) { return { value: (n / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 1 }), unit: 'Mbps' }; }
+        return { value: (n / 1e3).toLocaleString('id-ID', { maximumFractionDigits: 0 }), unit: 'Kbps' };
+    }
+
+    function liveFormatUptime(totalSeconds) {
+        if (totalSeconds === null || !Number.isFinite(totalSeconds)) { return '—'; }
+        const s = Math.max(0, Math.floor(totalSeconds));
+        const days = Math.floor(s / 86400);
+        const hh = String(Math.floor((s % 86400) / 3600)).padStart(2, '0');
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return (days > 0 ? days + ' hari ' : '') + hh + ':' + mm + ':' + ss;
+    }
+
+    function liveClock(date) {
+        return new Intl.DateTimeFormat('id-ID', {
+            hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Jakarta'
+        }).format(date).replace(/\./g, ':');
+    }
+
+    function liveRenderUptime() {
+        if (liveUptimeBase === null || !liveOnline) {
+            liveSetText('liveUptime', '—');
+            return;
+        }
+        const elapsed = (Date.now() - liveUptimeReceivedAt) / 1000;
+        liveSetText('liveUptime', liveFormatUptime(liveUptimeBase + elapsed));
+    }
+
+    function liveSetStatus(state, label) {
+        const status = document.getElementById('liveStatus');
+        if (status) {
+            status.classList.toggle('is-live', state === 'live');
+            status.classList.toggle('is-offline', state === 'offline');
+            status.classList.toggle('is-unavailable', state === 'unavailable' || state === 'offline');
+        }
+        liveSetText('liveStatusLabel', label);
+    }
+
+    function liveSetMessage(text) {
+        const box = document.getElementById('liveMessage');
+        if (!box) { return; }
+        box.hidden = !text;
+        liveSetText('liveMessageText', text || '');
+    }
+
+    function liveInitChart() {
+        if (liveChart || !liveChartElement || typeof Chart === 'undefined') { return; }
+        const ctx = liveChartElement.getContext('2d');
+        if (!ctx) { return; }
+
+        const grad = function (rgb, alpha) {
+            const g = ctx.createLinearGradient(0, 0, 0, 220);
+            g.addColorStop(0, 'rgba(' + rgb + ',' + alpha + ')');
+            g.addColorStop(1, 'rgba(' + rgb + ',0)');
+            return g;
+        };
+
+        liveChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'Download', data: [], borderColor: '#2563eb', backgroundColor: grad('37,99,235', 0.22),
+                      borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4, tension: 0.35, fill: true, spanGaps: false },
+                    { label: 'Upload', data: [], borderColor: '#8b5cf6', backgroundColor: grad('139,92,246', 0.12),
+                      borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.35, fill: true, spanGaps: false }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                interaction: { intersect: false, mode: 'index' },
+                plugins: {
+                    legend: {
+                        position: 'top', align: 'end',
+                        labels: { usePointStyle: true, pointStyle: 'circle', padding: 16, boxWidth: 7,
+                                  font: { family: 'Inter', size: 10, weight: '600' } }
+                    },
+                    tooltip: {
+                        backgroundColor: '#172033', titleColor: '#ffffff', bodyColor: '#dbe5f4',
+                        padding: 10, cornerRadius: 10,
+                        callbacks: {
+                            label: function (item) {
+                                if (item.parsed.y === null) { return item.dataset.label + ': tidak ada data'; }
+                                return item.dataset.label + ': ' + item.parsed.y.toLocaleString('id-ID', { maximumFractionDigits: 2 }) + ' Mbps';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: { grid: { display: false }, border: { display: false },
+                         ticks: { color: '#94a3b8', maxRotation: 0, autoSkip: true, maxTicksLimit: 6, font: { family: 'Inter', size: 9 } } },
+                    y: { beginAtZero: true, suggestedMax: 10,
+                         grid: { color: 'rgba(148,163,184,.12)', drawTicks: false }, border: { display: false },
+                         ticks: { color: '#94a3b8', padding: 8, font: { family: 'Inter', size: 9 },
+                                  callback: function (v) { return v + ' Mbps'; } } }
+                }
+            }
+        });
+    }
+
+    function livePushPoint(downloadBps, uploadBps) {
+        liveInitChart();
+        if (!liveChart) { return; }
+        const toMbps = function (v) {
+            return v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) / 1e4) / 100;
+        };
+        liveChart.data.labels.push(liveClock(new Date()));
+        liveChart.data.datasets[0].data.push(toMbps(downloadBps));
+        liveChart.data.datasets[1].data.push(toMbps(uploadBps));
+        while (liveChart.data.labels.length > LIVE_MAX_POINTS) {
+            liveChart.data.labels.shift();
+            liveChart.data.datasets[0].data.shift();
+            liveChart.data.datasets[1].data.shift();
+        }
+        liveChart.update('none');
+    }
+
+    function liveApply(data) {
+        liveOnline = data.online === true;
+
+        liveSetText('liveMac', data.mac_address || '—');
+        liveSetText('liveIp', liveOnline && data.ip_address ? data.ip_address : '—');
+        liveSetText('liveCheckedAt', liveClock(data.checked_at ? new Date(data.checked_at) : new Date()));
+
+        liveUptimeBase = liveOnline && Number.isFinite(Number(data.uptime_seconds)) && data.uptime_seconds !== null
+            ? Number(data.uptime_seconds) : null;
+        liveUptimeReceivedAt = Date.now();
+        liveRenderUptime();
+
+        const down = liveFormatRate(liveOnline ? data.download_bps : null);
+        const up = liveFormatRate(liveOnline ? data.upload_bps : null);
+        liveSetText('liveDownload', down.value);
+        liveSetText('liveDownloadUnit', down.unit);
+        liveSetText('liveUpload', up.value);
+        liveSetText('liveUploadUnit', up.unit);
+
+        if (data.source === 'router' && liveOnline) {
+            liveSetStatus('live', 'ONLINE · LIVE');
+            livePushPoint(data.download_bps, data.upload_bps);
+        } else if (data.source === 'router' && data.online === false) {
+            liveSetStatus('offline', 'OFFLINE');
+            livePushPoint(0, 0);
+        } else {
+            liveSetStatus('unavailable', 'BELUM TERHUBUNG');
+        }
+
+        liveSetMessage(data.message || '');
+    }
+
+    async function liveRefresh() {
+        if (liveRequestPending) { return; }
+        liveRequestPending = true;
+        try {
+            const response = await fetch('usage_live.php', {
+                headers: { Accept: 'application/json' },
+                cache: 'no-store',
+                credentials: 'same-origin'
+            });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok || !payload.data) {
+                throw new Error(payload.error || 'Data real-time gagal dimuat.');
+            }
+            liveFailures = 0;
+            liveApply(payload.data);
+        } catch (error) {
+            liveFailures += 1;
+            console.error('Data real-time gagal dimuat:', error);
+            liveSetStatus('unavailable', 'GAGAL MEMUAT');
+            liveSetMessage('Data real-time gagal dimuat. Mencoba lagi otomatis…');
+        } finally {
+            liveRequestPending = false;
+            liveSchedule();
+        }
+    }
+
+    function liveSchedule() {
+        window.clearTimeout(liveTimer);
+        if (document.hidden) { return; }
+        /* Saat gagal berulang, jeda diperpanjang sampai maks 30 detik. */
+        const delay = Math.min(30000, LIVE_POLL_MS * Math.pow(2, Math.min(liveFailures, 4)));
+        liveTimer = window.setTimeout(liveRefresh, delay);
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden) {
+            window.clearTimeout(liveTimer);
+        } else {
+            liveRefresh();
+        }
+    });
+
+    window.setInterval(liveRenderUptime, 1000);
+    liveRefresh();
 
     /*
     |----------------------------------------------------------------------
