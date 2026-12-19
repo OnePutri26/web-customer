@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/auth_check.php';
+require_once __DIR__ . '/_sidebar.php';
 require_once __DIR__ . '/../config/database.php';
 
 function adminOverviewEscape(mixed $value): string
@@ -40,7 +41,7 @@ $sections = [
         'columns' => ['Nama Paket', 'Kecepatan (Mbps)', 'Harga', 'Status'],
         'select' => 'SELECT id, nama_paket, speed_mbps, harga, status',
         'from' => 'FROM paket_wifi',
-        'search' => '(nama_paket LIKE ? OR deskripsi LIKE ?)',
+        'search' => '(nama_paket LIKE ?)',
         'status' => 'status',
     ],
     'invoices' => [
@@ -64,7 +65,8 @@ $sections = [
         'title' => 'Teknisi',
         'columns' => ['Nama', 'Status'],
         'select' => 'SELECT nama, status',
-        'from' => 'FROM technicians',
+        /* Akun teknisi ada di tabel users (sama dengan portal teknisi & penugasan pengaduan). */
+        'from' => "FROM (SELECT nama, status FROM users WHERE LOWER(role) IN ('teknisi', 'technician')) t",
         'search' => '(nama LIKE ?)',
         'status' => 'status',
     ],
@@ -206,25 +208,7 @@ $statusLabels = [
 </head>
 <body>
 <div class="admin-shell">
-    <aside class="admin-sidebar">
-        <a class="brand" href="dashboard.php"><span class="brand-mark">Y</span><span>YESNET <small>OPERATIONS</small></span></a>
-        <div class="nav-caption">MENU UTAMA</div>
-        <nav class="admin-nav" aria-label="Navigasi admin">
-            <a href="dashboard.php"><i class="bi bi-grid-1x2-fill"></i> Dashboard</a>
-            <a class="<?= $sectionKey === 'customers' ? 'active' : '' ?>" href="overview.php?section=customers"><i class="bi bi-people"></i> Pelanggan</a>
-            <a class="<?= $sectionKey === 'invoices' ? 'active' : '' ?>" href="overview.php?section=invoices"><i class="bi bi-receipt"></i> Tagihan</a>
-            <a class="<?= $sectionKey === 'payments' ? 'active' : '' ?>" href="overview.php?section=payments"><i class="bi bi-credit-card"></i> Pembayaran</a>
-            <a href="admin/Paket/index.php"><i class="bi bi-box-seam"></i> Paket Internet</a>
-            <a href="complaints.php"><i class="bi bi-headset"></i> Pengaduan</a>
-            <a href="coverage_requests.php"><i class="bi bi-geo-alt"></i> Coverage</a>
-            <a class="<?= $sectionKey === 'technicians' ? 'active' : '' ?>" href="overview.php?section=technicians"><i class="bi bi-person-gear"></i> Teknisi</a>
-            <a class="<?= $sectionKey === 'network' ? 'active' : '' ?>" href="overview.php?section=network"><i class="bi bi-router"></i> Area Jaringan</a>
-        </nav>
-        <div class="sidebar-bottom">
-            <div class="admin-profile"><span class="profile-avatar"><?= adminOverviewEscape(strtoupper(substr((string) ($_SESSION['nama'] ?? 'A'), 0, 1))) ?></span><span><strong><?= adminOverviewEscape($_SESSION['nama'] ?? 'Administrator') ?></strong><small>Administrator</small></span></div>
-            <a class="logout-link" href="logout.php"><i class="bi bi-box-arrow-left"></i> Keluar</a>
-        </div>
-    </aside>
+    <?php adminRenderSidebar($sectionKey); ?>
     <main class="admin-main">
         <header class="topbar">
             <button class="sidebar-toggle" type="button" aria-label="Buka navigasi" aria-expanded="false"><i class="bi bi-list"></i></button>
@@ -262,7 +246,7 @@ $statusLabels = [
                             <?php while ($row = $result->fetch_row()): ?>
                                 <?php if ($sectionKey === 'customers'): ?>
                                     <tr>
-                                        <td><a class="fw-semibold text-decoration-none" href="admin/pelanggan/detail.php?id=<?= (int) $row[0] ?>"><?= adminOverviewEscape($row[1]) ?></a></td>
+                                        <td class="fw-semibold"><?= adminOverviewEscape($row[1]) ?></td>
                                         <?php foreach (array_slice($row, 2) as $value): ?><td><?= adminOverviewEscape($value) ?></td><?php endforeach; ?>
                                     </tr>
                                 <?php else: ?>

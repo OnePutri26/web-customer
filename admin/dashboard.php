@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/auth_check.php';
+require_once __DIR__ . '/_sidebar.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../inc/service_notifications.php';
 
@@ -185,29 +186,7 @@ $chartIncome = array_values($incomeValues);
 </head>
 <body>
 <div class="admin-shell">
-    <aside class="admin-sidebar">
-        <a class="brand" href="dashboard.php"><span class="brand-mark">Y</span><span>YESNET <small>OPERATIONS</small></span></a>
-        <div class="nav-caption">MENU UTAMA</div>
-        <nav class="admin-nav" aria-label="Navigasi admin">
-            <a class="active" href="dashboard.php"><i class="bi bi-grid-1x2-fill"></i> Dashboard</a>
-            <a href="overview.php?section=customers"><i class="bi bi-people"></i> Pelanggan</a>
-            <a href="overview.php?section=invoices"><i class="bi bi-receipt"></i> Tagihan</a>
-            <a href="overview.php?section=payments"><i class="bi bi-credit-card"></i> Pembayaran</a>
-            <a href="admin/Paket/index.php"><i class="bi bi-box-seam"></i> Paket Internet</a>
-            <a href="complaints.php"><i class="bi bi-headset"></i> Pengaduan</a>
-            <a href="coverage_requests.php"><i class="bi bi-geo-alt"></i> Coverage</a>
-            <a href="overview.php?section=technicians"><i class="bi bi-person-gear"></i> Teknisi</a>
-            <a href="overview.php?section=network"><i class="bi bi-router"></i> Area Jaringan</a>
-            <a href="notifications.php"><i class="bi bi-bell"></i> Notifikasi Layanan</a>
-        </nav>
-        <div class="sidebar-bottom">
-            <div class="admin-profile">
-                <span class="profile-avatar"><?= adminDashboardEscape(strtoupper(substr((string) ($_SESSION['nama'] ?? 'A'), 0, 1))) ?></span>
-                <span><strong><?= adminDashboardEscape($_SESSION['nama'] ?? 'Administrator') ?></strong><small>Administrator</small></span>
-            </div>
-            <a class="logout-link" href="logout.php"><i class="bi bi-box-arrow-left"></i> Keluar</a>
-        </div>
-    </aside>
+    <?php adminRenderSidebar('dashboard'); ?>
 
     <main class="admin-main">
         <header class="topbar">
@@ -238,7 +217,10 @@ $chartIncome = array_values($incomeValues);
         <section class="page-content">
             <div class="welcome-row">
                 <div><h2>Selamat datang, <?= adminDashboardEscape($_SESSION['nama'] ?? 'Admin') ?></h2><p>Ringkasan kondisi layanan YESNET hari ini.</p></div>
-                <a class="btn btn-primary" href="overview.php?section=customers"><i class="bi bi-people me-2"></i>Kelola Pelanggan</a>
+                <div class="d-flex flex-wrap gap-2">
+                    <a class="btn btn-outline-primary" href="pemasangan.php"><i class="bi bi-tools me-2"></i>Pemasangan &amp; Aktivasi</a>
+                    <a class="btn btn-primary" href="overview.php?section=customers"><i class="bi bi-people me-2"></i>Kelola Pelanggan</a>
+                </div>
             </div>
 
             <div class="stat-grid">
@@ -281,7 +263,7 @@ $chartIncome = array_values($incomeValues);
                             <?php endforeach; ?>
                         <?php endif; ?>
                     </div>
-                    <a class="incident-link" href="admin/jaringan/gangguan.php"><i class="bi bi-plus-circle me-2"></i>Catat gangguan jaringan</a>
+                    <a class="incident-link" href="notifications.php"><i class="bi bi-plus-circle me-2"></i>Catat gangguan jaringan</a>
                 </section>
             </div>
 

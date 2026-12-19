@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 date_default_timezone_set('Asia/Jakarta');
 require_once __DIR__ . '/auth_check.php';
+require_once __DIR__ . '/_sidebar.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../inc/complaint.php';
 
@@ -90,25 +91,7 @@ unset($_SESSION['complaint_admin_flash']);
 </head>
 <body>
 <div class="admin-shell">
-    <aside class="admin-sidebar">
-        <a class="brand" href="dashboard.php"><span class="brand-mark">Y</span><span>YESNET <small>OPERATIONS</small></span></a>
-        <div class="nav-caption">MENU UTAMA</div>
-        <nav class="admin-nav" aria-label="Navigasi admin">
-            <a href="dashboard.php"><i class="bi bi-grid-1x2-fill"></i> Dashboard</a>
-            <a href="overview.php?section=customers"><i class="bi bi-people"></i> Pelanggan</a>
-            <a href="overview.php?section=invoices"><i class="bi bi-receipt"></i> Tagihan</a>
-            <a href="overview.php?section=payments"><i class="bi bi-credit-card"></i> Pembayaran</a>
-            <a href="admin/Paket/index.php"><i class="bi bi-box-seam"></i> Paket Internet</a>
-            <a class="active" href="complaints.php"><i class="bi bi-headset"></i> Complaint</a>
-            <a href="coverage_requests.php"><i class="bi bi-geo-alt"></i> Coverage</a>
-            <a href="overview.php?section=technicians"><i class="bi bi-person-gear"></i> Teknisi</a>
-            <a href="overview.php?section=network"><i class="bi bi-router"></i> Area Jaringan</a>
-        </nav>
-        <div class="sidebar-bottom">
-            <div class="admin-profile"><span class="profile-avatar"><?= adminComplaintDetailEscape(strtoupper(substr((string) ($_SESSION['nama'] ?? 'A'), 0, 1))) ?></span><span><strong><?= adminComplaintDetailEscape($_SESSION['nama'] ?? 'Administrator') ?></strong><small>Administrator</small></span></div>
-            <a class="logout-link" href="logout.php"><i class="bi bi-box-arrow-left"></i> Keluar</a>
-        </div>
-    </aside>
+    <?php adminRenderSidebar('complaints'); ?>
     <main class="admin-main">
         <header class="topbar">
             <button class="sidebar-toggle" type="button" aria-label="Buka navigasi" aria-expanded="false"><i class="bi bi-list"></i></button>

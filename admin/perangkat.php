@@ -1,12 +1,12 @@
 <?php
+declare(strict_types=1);
+
 // Halaman admin: daftarkan MAC address router/ONT pelanggan.
+// Memakai sesi & pengecekan login admin yang sama dengan halaman admin lain.
 
-session_start();
-
-require_once "../config/auth.php";
-requireLogin();
-require_once "../config/database.php";
-requireRole('admin'); // sesuaikan bila nama role admin Anda berbeda
+require_once __DIR__ . '/auth_check.php';
+require_once __DIR__ . '/_sidebar.php';
+require_once __DIR__ . '/../config/database.php';
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
@@ -15,8 +15,7 @@ function h($v): string
     return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 }
 
-$_SESSION['csrf_perangkat'] = $_SESSION['csrf_perangkat'] ?? bin2hex(random_bytes(32));
-$csrf = $_SESSION['csrf_perangkat'];
+$csrf = adminCsrfToken();
 $pesan = '';
 $error = '';
 
@@ -27,7 +26,7 @@ while ($row = $result->fetch_assoc()) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!hash_equals($csrf, (string) ($_POST['csrf'] ?? ''))) {
+    if (!adminVerifyCsrf($_POST['csrf'] ?? null)) {
         http_response_code(403);
         exit('Sesi formulir tidak valid, muat ulang halaman.');
     }
@@ -86,10 +85,18 @@ $perangkat = $conn->query("
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Perangkat Pelanggan - YESNET</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="assets/admin.css" rel="stylesheet">
 </head>
-<body class="bg-light">
-<div class="container py-4">
-    <h1 class="h3 mb-3">Perangkat Pelanggan</h1>
+<body>
+<div class="admin-shell">
+    <?php adminRenderSidebar('perangkat'); ?>
+    <main class="admin-main">
+        <header class="topbar">
+            <button class="sidebar-toggle" type="button" aria-label="Buka navigasi" aria-expanded="false"><i class="bi bi-list"></i></button>
+            <div><span class="eyebrow">MONITORING</span><h1>Perangkat Pelanggan</h1></div>
+        </header>
+        <section class="page-content">
 
     <div class="alert <?= $monitorAktif ? 'alert-success' : 'alert-warning'; ?>">
         <?php if ($monitorAktif): ?>
@@ -154,6 +161,9 @@ $perangkat = $conn->query("
         </tbody>
     </table>
     </div>
+        </section>
+    </main>
 </div>
+<script src="assets/admin.js"></script>
 </body>
 </html>

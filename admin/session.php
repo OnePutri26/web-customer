@@ -1,4 +1,3 @@
-
 <?php
 declare(strict_types=1);
 
@@ -354,6 +353,14 @@ function adminPermissionForRequest(): string
 
     if ($route === 'coverage_requests.php') {
         return 'coverage.manage';
+    }
+
+    if ($route === 'pemasangan.php') {
+        return 'installation.view';
+    }
+
+    if ($route === 'perangkat.php') {
+        return 'customers.view';
     }
 
     /*

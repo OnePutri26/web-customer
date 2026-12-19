@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/auth_check.php';
+require_once __DIR__ . '/_sidebar.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../inc/service_notifications.php';
 adminRequirePermission('network.manage');
@@ -354,24 +355,7 @@ $formatInputDate = static function (mixed $value): string {
 </head>
 <body>
 <div class="admin-shell">
-    <aside class="admin-sidebar">
-        <a class="brand" href="dashboard.php"><span class="brand-mark">Y</span><span>YESNET <small>OPERATIONS</small></span></a>
-        <div class="nav-caption">MENU UTAMA</div>
-        <nav class="admin-nav" aria-label="Navigasi admin">
-            <a href="dashboard.php"><i class="bi bi-grid-1x2-fill"></i> Dashboard</a>
-            <a href="overview.php?section=customers"><i class="bi bi-people"></i> Pelanggan</a>
-            <a href="overview.php?section=invoices"><i class="bi bi-receipt"></i> Tagihan</a>
-            <a href="overview.php?section=payments"><i class="bi bi-credit-card"></i> Pembayaran</a>
-            <a href="complaints.php"><i class="bi bi-headset"></i> Pengaduan</a>
-            <a href="overview.php?section=network"><i class="bi bi-router"></i> Area Jaringan</a>
-            <a class="active" href="notifications.php"><i class="bi bi-bell"></i> Notifikasi Layanan</a>
-        </nav>
-        <div class="sidebar-bottom">
-            <div class="admin-profile"><span class="profile-avatar"><?= adminNotificationEscape(strtoupper(substr((string) ($_SESSION['nama'] ?? 'A'), 0, 1))) ?></span>
-                <span><strong><?= adminNotificationEscape($_SESSION['nama'] ?? 'Administrator') ?></strong><small>Administrator</small></span></div>
-            <a class="logout-link" href="logout.php"><i class="bi bi-box-arrow-left"></i> Keluar</a>
-        </div>
-    </aside>
+    <?php adminRenderSidebar('notifications'); ?>
     <main class="admin-main">
         <header class="topbar">
             <button class="sidebar-toggle" type="button" aria-label="Buka navigasi"><i class="bi bi-list"></i></button>

@@ -1,6 +1,8 @@
 <?php
+declare(strict_types=1);
 
 require_once __DIR__ . '/auth_check.php';
+require_once __DIR__ . '/_sidebar.php';
 
 function coverageAdminEscape(mixed $value): string
 {
@@ -86,7 +88,7 @@ try {
         $stmt = $conn->prepare("
             SELECT id, nomor_pengajuan, nama, telepon, alamat, kelurahan, kecamatan,
                    patokan, latitude, longitude, maps_url, catatan, catatan_admin,
-                   catatan_teknisi, status, created_at, updated_at
+                   catatan_teknisi, status, network_available, created_at, updated_at
             FROM coverage_expansion_requests
             WHERE (nama LIKE ? OR telepon LIKE ? OR alamat LIKE ?)
               AND status = ?
@@ -100,7 +102,7 @@ try {
         $stmt = $conn->prepare("
             SELECT id, nomor_pengajuan, nama, telepon, alamat, kelurahan, kecamatan,
                    patokan, latitude, longitude, maps_url, catatan, catatan_admin,
-                   catatan_teknisi, status, created_at, updated_at
+                   catatan_teknisi, status, network_available, created_at, updated_at
             FROM coverage_expansion_requests
             WHERE nama LIKE ? OR telepon LIKE ? OR alamat LIKE ?
             ORDER BY created_at DESC, id DESC
@@ -113,7 +115,7 @@ try {
         $stmt = $conn->prepare("
             SELECT id, nomor_pengajuan, nama, telepon, alamat, kelurahan, kecamatan,
                    patokan, latitude, longitude, maps_url, catatan, catatan_admin,
-                   catatan_teknisi, status, created_at, updated_at
+                   catatan_teknisi, status, network_available, created_at, updated_at
             FROM coverage_expansion_requests
             WHERE status = ?
             ORDER BY created_at DESC, id DESC
@@ -126,7 +128,7 @@ try {
         $requests = $conn->query("
             SELECT id, nomor_pengajuan, nama, telepon, alamat, kelurahan, kecamatan,
                    patokan, latitude, longitude, maps_url, catatan, catatan_admin,
-                   catatan_teknisi, status, created_at, updated_at
+                   catatan_teknisi, status, network_available, created_at, updated_at
             FROM coverage_expansion_requests
             ORDER BY created_at DESC, id DESC
             LIMIT 500
@@ -145,13 +147,18 @@ try {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Permintaan Perluasan Coverage - YesNet</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="assets/admin.css" rel="stylesheet">
 </head>
 <body>
-<main class="container-fluid py-4">
-    <header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <h1 class="h3 mb-0">Permintaan Perluasan Coverage</h1>
-        <a class="btn btn-outline-secondary" href="dashboard.php">Kembali ke Dashboard</a>
-    </header>
+<div class="admin-shell">
+    <?php adminRenderSidebar('coverage'); ?>
+    <main class="admin-main">
+        <header class="topbar">
+            <button class="sidebar-toggle" type="button" aria-label="Buka navigasi" aria-expanded="false"><i class="bi bi-list"></i></button>
+            <div><span class="eyebrow">PERLUASAN JARINGAN</span><h1>Permintaan Coverage</h1></div>
+        </header>
+        <section class="page-content">
 
     <?php if ($error !== ''): ?><div class="alert alert-danger" role="alert"><?= coverageAdminEscape($error) ?></div><?php endif; ?>
     <?php if ($success !== ''): ?><div class="alert alert-success" role="status"><?= coverageAdminEscape($success) ?></div><?php endif; ?>
@@ -258,6 +265,9 @@ try {
             </tbody>
         </table>
     </div>
-</main>
+        </section>
+    </main>
+</div>
+<script src="assets/admin.js"></script>
 </body>
 </html>
