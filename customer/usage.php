@@ -112,6 +112,20 @@ function statementFetchAll(mysqli_stmt $stmt): array
     return $rows;
 }
 
+/** "yesfun" -> "YES Fun". Nama di luar seri YES dibiarkan apa adanya. */
+function namaTampilPaket($nama): string
+{
+    $seri = [
+        'yesfun'    => 'YES Fun',
+        'yesplus'   => 'YES Plus',
+        'yesmax'    => 'YES Max',
+        'yespower'  => 'YES Power',
+        'yesgalaxy' => 'YES Galaxy',
+    ];
+    $kunci = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $nama) ?? '');
+    return $seri[$kunci] ?? trim((string) $nama);
+}
+
 function normalizeSubscriptionStatus($status): string
 {
     $status = strtolower(trim((string) $status));
@@ -267,7 +281,7 @@ if ($nama === '') {
 $statusLangganan = normalizeSubscriptionStatus($customer['status_langganan'] ?? '');
 
 if (!empty($customer['nama_paket'])) {
-    $paketNama = $customer['nama_paket'];
+    $paketNama = namaTampilPaket($customer['nama_paket']);
 }
 
 if (isset($customer['speed_mbps']) && is_numeric($customer['speed_mbps'])) {
@@ -427,7 +441,13 @@ $telemetryLabel = $isLive ? 'BARU DIUKUR' : ($lastReadingTs !== false ? 'RIWAYAT
    - aktif, belum pernah ada pengukuran -> kartu real-time + info singkat riwayat
    - aktif & ada pengukuran -> kartu real-time + riwayat lengkap */
 $isActive = $statusLangganan === 'active';
-$showHistory = $isActive && $hasUsageSchema && $lastReadingTs !== false;
+$isSuspended = $statusLangganan === 'suspended';
+
+/* Data perangkat (MAC, uptime, bandwidth) tampil untuk layanan aktif DAN ditangguhkan.
+   Pelanggan yang ditangguhkan tetap bisa melihat perangkatnya, dengan peringatan jelas
+   bahwa internet tidak dapat dipakai sampai tagihan dibayar. Data ini tidak memberi akses internet. */
+$showLive = $isActive || $isSuspended;
+$showHistory = $showLive && $hasUsageSchema && $lastReadingTs !== false;
 
 $inactiveState = match ($statusLangganan) {
     'pending' => [
@@ -630,7 +650,7 @@ $chartPayload = [
 <script defer src="assets/js/portal-ui.js"></script>
 
     <!-- Usage CSS (khusus halaman ini) -->
-    <link rel="stylesheet" href="assets/css/usage.css?v=7">
+    <link rel="stylesheet" href="assets/css/usage.css?v=8">
 
 
 </head>
@@ -850,7 +870,10 @@ $chartPayload = [
                     <span class="section-kicker">INTERNET SAYA</span>
                     <h2>Koneksi internet kamu</h2>
                     <p>
-                        <?php if (!$isActive): ?>
+                        <?php if ($isSuspended): ?>
+                            Layanan kamu sedang ditangguhkan. Kamu tetap bisa melihat kondisi perangkat,
+                            tetapi internet belum dapat digunakan sampai tagihan dibayar.
+                        <?php elseif (!$showLive): ?>
                             Detail koneksi internet kamu akan tampil di halaman ini setelah layanan aktif.
                         <?php elseif ($showHistory): ?>
                             Bagian <strong>Kondisi sekarang</strong> menampilkan keadaan koneksi saat ini.
@@ -866,15 +889,31 @@ $chartPayload = [
                  PERANGKAT & BANDWIDTH REAL-TIME
             ================================================== -->
 
-            <?php if ($isActive): ?>
+            <?php if ($showLive): ?>
 
-            <section class="dashboard-card live-card" id="liveCard" aria-labelledby="liveCardTitle">
+            <section class="dashboard-card live-card <?= $isSuspended ? 'is-suspended' : ''; ?>" id="liveCard" aria-labelledby="liveCardTitle">
+
+                <?php if ($isSuspended): ?>
+                    <div class="live-suspended-alert" role="alert">
+                        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+                        <div>
+                            <strong>Layanan sedang ditangguhkan</strong>
+                            <span>
+                                Internet tidak dapat digunakan sampai tagihan dibayar, walaupun perangkat
+                                terlihat terhubung di bawah ini. Layanan aktif kembali setelah pembayaran diterima.
+                            </span>
+                        </div>
+                        <a href="billing.php" class="live-suspended-button">
+                            <i class="bi bi-receipt" aria-hidden="true"></i> Lihat tagihan
+                        </a>
+                    </div>
+                <?php endif; ?>
 
                 <div class="card-heading">
                     <div>
                         <span class="card-kicker">KONDISI SEKARANG</span>
                         <h3 id="liveCardTitle">Perangkat &amp; kecepatan saat ini</h3>
-                        <p>Langsung dari jaringan YESNET, diperbarui otomatis setiap <?= (int) round($livePollMs / 1000); ?> detik. Kecepatan di sini adalah pemakaian yang sedang berjalan, bukan batas kecepatan paket.</p>
+                        <p>Langsung dari jaringan YESNET, diperbarui otomatis setiap <?= (int) round($livePollMs / 1000); ?> detik.<?= $isSuspended ? '' : ' Kecepatan di sini adalah pemakaian yang sedang berjalan, bukan batas kecepatan paket.'; ?></p>
                     </div>
 
                     <div class="live-status is-unavailable" id="liveStatus">
@@ -1062,7 +1101,7 @@ $chartPayload = [
                 <!-- KIRI -->
                 <div class="main-column">
 
-                    <?php if (!$isActive): ?>
+                    <?php if (!$showLive): ?>
 
                     <section class="state-card <?= e($inactiveState['class']); ?> usage-state">
                         <div class="state-icon"><i class="bi <?= e($inactiveState['icon']); ?>"></i></div>
@@ -1366,7 +1405,7 @@ $chartPayload = [
 
             <?php endif; ?>
 
-            <?php if ($isActive): ?>
+            <?php if ($showLive): ?>
             <div class="usage-note">
                 <i class="bi bi-info-circle"></i>
                 <span>
@@ -1538,6 +1577,7 @@ document.addEventListener('DOMContentLoaded', function () {
     */
 
     const LIVE_POLL_MS = <?= (int) $livePollMs; ?>;
+    const LIVE_SUSPENDED = <?= $isSuspended ? 'true' : 'false'; ?>;
     const LIVE_MAX_POINTS = 40;
     const liveChartElement = document.getElementById('liveChart');
     let liveChart = null;
@@ -1593,7 +1633,8 @@ document.addEventListener('DOMContentLoaded', function () {
         if (status) {
             status.classList.toggle('is-live', state === 'live');
             status.classList.toggle('is-offline', state === 'offline');
-            status.classList.toggle('is-unavailable', state === 'unavailable' || state === 'offline');
+            status.classList.toggle('is-suspended', state === 'suspended');
+            status.classList.toggle('is-unavailable', state === 'unavailable' || state === 'offline' || state === 'suspended');
         }
         liveSetText('liveStatusLabel', label);
     }
@@ -1698,7 +1739,11 @@ document.addEventListener('DOMContentLoaded', function () {
         liveSetText('liveUpload', up.value);
         liveSetText('liveUploadUnit', up.unit);
 
-        if (data.source === 'router' && liveOnline) {
+        if (data.source === 'router' && liveOnline && LIVE_SUSPENDED) {
+            /* Perangkat tersambung, tetapi internet diblokir karena ditangguhkan. */
+            liveSetStatus('suspended', 'TERHUBUNG · DITANGGUHKAN');
+            livePushPoint(data.download_bps, data.upload_bps);
+        } else if (data.source === 'router' && liveOnline) {
             liveSetStatus('live', 'ONLINE · LIVE');
             livePushPoint(data.download_bps, data.upload_bps);
         } else if (data.source === 'router' && data.online === false) {
