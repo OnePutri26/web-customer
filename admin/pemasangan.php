@@ -15,7 +15,7 @@ declare(strict_types=1);
 |   3. Admin "Aktifkan pelanggan"
 |                                (customers.status_langganan = aktif, paket_id, pppoe_username)
 |
-| Halaman ini berdiri sendiri dan tidak mengubah file admin lain.
+| Tampilan: assets/pemasangan.css dan assets/pemasangan.js.
 | Semua kolom opsional dicek dulu keberadaannya, jadi perbedaan struktur
 | tabel tidak membuat halaman error.
 |--------------------------------------------------------------------------
@@ -674,6 +674,53 @@ if ($mikrotikOn && $tab === 'aktivasi' && $list !== []) {
 }
 
 $minDate = date('Y-m-d\TH:i');
+
+/*
+|--------------------------------------------------------------------------
+| DATA TAMPILAN
+|--------------------------------------------------------------------------
+*/
+
+/* Posisi pengajuan di alur: 0 survei, 1 jadwal, 2 terjadwal, 3 dikerjakan, 4 terpasang, 5 aktif */
+function ps_stage(array $r): int
+{
+    $iStatus = strtolower(trim((string) $r['i_status']));
+    $pgStatus = strtolower(trim((string) $r['pg_status']));
+    if ($iStatus === 'selesai') {
+        return ps_is_active_status($r['c_status']) ? 5 : 4;
+    }
+    if ($iStatus === 'proses') {
+        return 3;
+    }
+    if ($iStatus === 'dijadwalkan') {
+        return 2;
+    }
+    if (ps_is_active_status($r['c_status']) && $iStatus === '') {
+        return 5;
+    }
+    return in_array($pgStatus, ['approved', 'disetujui'], true) ? 1 : 0;
+}
+
+const PS_STAGE_LABELS = ['Survei', 'Jadwal', 'Terjadwal', 'Dikerjakan', 'Terpasang', 'Aktif'];
+
+const PS_STAGE_BADGE = [
+    0 => ['Menunggu survei', 'is-muted', 'bi-clipboard'],
+    1 => ['Siap dijadwalkan', 'is-info', 'bi-clipboard-check'],
+    2 => ['Terjadwal', 'is-info', 'bi-calendar-check'],
+    3 => ['Sedang dikerjakan', 'is-warn', 'bi-tools'],
+    4 => ['Terpasang, belum aktif', 'is-warn', 'bi-hourglass-split'],
+    5 => ['Pelanggan aktif', 'is-ok', 'bi-wifi'],
+];
+
+$tabMeta = [
+    'jadwal'   => ['bi-clipboard-check', 'Survei & jadwal', 'Pengajuan baru yang perlu disurvei dan dijadwalkan'],
+    'proses'   => ['bi-tools', 'Di lapangan', 'Sudah ditugaskan ke teknisi'],
+    'aktivasi' => ['bi-power', 'Perlu diaktifkan', 'Terpasang, tinggal diaktifkan admin'],
+    'aktif'    => ['bi-wifi', 'Sudah aktif', 'Pelanggan sudah bisa memakai internet'],
+];
+
+$cssVersion = (int) @filemtime(__DIR__ . '/assets/pemasangan.css');
+$jsVersion = (int) @filemtime(__DIR__ . '/assets/pemasangan.js');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -684,50 +731,8 @@ $minDate = date('Y-m-d\TH:i');
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link href="assets/admin.css" rel="stylesheet">
-    <style>
-        .ps-scope { --card:#fff; --line:#e3e9f2; --text:#172033; --muted:#64748b; --blue:#2563eb; --green:#16a34a; }
-        .ps-scope * { box-sizing: border-box; }
-        .ps-intro { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
-        .ps-flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
-        .ps-flow div { padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-        .ps-flow strong { display: block; color: var(--text); margin-bottom: 2px; }
-        .ps-alert { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; margin-bottom: 14px; border: 1px solid; }
-        .ps-alert.ok { background: #f0fdf4; border-color: #bbf7d0; color: #14532d; }
-        .ps-alert.bad { background: #fef2f2; border-color: #fecaca; color: #7f1d1d; }
-        .ps-alert.warn { background: #fffbeb; border-color: #fde68a; color: #78350f; }
-        .ps-alert code { background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 5px; }
-        .ps-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
-        .ps-tabs a { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-decoration: none; font-weight: 700; }
-        .ps-tabs a b { display: inline-block; min-width: 22px; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #eef2f7; text-align: center; font-size: 12px; }
-        .ps-tabs a.is-active { background: var(--blue); border-color: var(--blue); color: #fff; }
-        .ps-tabs a.is-active b { background: rgba(255,255,255,.25); }
-        .ps-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-        .ps-row { display: grid; grid-template-columns: 1.3fr 1.2fr 1fr 1.4fr; gap: 14px; padding: 16px; border-bottom: 1px solid var(--line); align-items: start; }
-        .ps-row:last-child { border-bottom: 0; }
-        .ps-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
-        .ps-row strong { font-weight: 800; }
-        .ps-label { font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
-        .ps-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #eef2f7; color: #334155; }
-        .ps-badge.info { background: #eff6ff; color: #1d4ed8; }
-        .ps-badge.warn { background: #fffbeb; color: #b45309; }
-        .ps-badge.ok { background: #f0fdf4; color: #15803d; }
-        .ps-badge.bad { background: #fef2f2; color: #b91c1c; }
-        form.ps-form { display: grid; gap: 8px; }
-        .ps-form label { font-size: 12px; font-weight: 700; color: var(--muted); }
-        .ps-form input, .ps-form select, .ps-form textarea { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 9px; font: inherit; background: #fff; color: var(--text); }
-        .ps-form textarea { min-height: 54px; resize: vertical; }
-        .ps-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 14px; border: 0; border-radius: 10px; font: inherit; font-weight: 800; cursor: pointer; color: #fff; background: var(--blue); }
-        .ps-btn.green { background: var(--green); }
-        .ps-btn:focus-visible, .ps-form input:focus-visible, .ps-form select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-        .ps-empty { padding: 40px 16px; text-align: center; color: var(--muted); }
-        .ps-empty i { font-size: 30px; display: block; margin-bottom: 8px; }
-        .ps-note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
-        @media (max-width: 900px) {
-            .ps-row { grid-template-columns: 1fr 1fr; }
-            .ps-flow { grid-template-columns: 1fr; }
-        }
-        @media (max-width: 560px) { .ps-row { grid-template-columns: 1fr; } }
-    </style>
+    <link href="assets/pemasangan.css?v=<?= $cssVersion; ?>" rel="stylesheet">
+    <script defer src="assets/pemasangan.js?v=<?= $jsVersion; ?>"></script>
 </head>
 <body>
 <div class="admin-shell">
@@ -737,195 +742,341 @@ $minDate = date('Y-m-d\TH:i');
             <button class="sidebar-toggle" type="button" aria-label="Buka navigasi" aria-expanded="false"><i class="bi bi-list"></i></button>
             <div><span class="eyebrow">OPERASIONAL</span><h1>Pemasangan &amp; Aktivasi</h1></div>
         </header>
-        <section class="page-content ps-scope">
 
-    <p class="ps-intro">Jadwalkan teknisi untuk pengajuan baru, lalu aktifkan pelanggan setelah pemasangan selesai.</p>
+        <section class="page-content ps">
 
-    <div class="ps-flow" aria-label="Alur pemasangan">
-        <div><strong>1. Admin survei &amp; menjadwalkan</strong>Tandai survei selesai, lalu pilih teknisi dan tanggal. Pekerjaan muncul di portal teknisi.</div>
-        <div><strong>2. Teknisi memasang</strong>Teknisi menekan Mulai, lalu Selesai setelah router terpasang.</div>
-        <div><strong>3. Admin mengaktifkan</strong>Isi username PPPoE, lalu pelanggan langsung aktif di portalnya.</div>
-    </div>
-
-    <?php if ($flash): ?>
-        <div class="ps-alert <?= $flash['type'] === 'success' ? 'ok' : 'bad'; ?>" role="<?= $flash['type'] === 'success' ? 'status' : 'alert'; ?>">
-            <i class="bi <?= $flash['type'] === 'success' ? 'bi-check-circle-fill' : 'bi-exclamation-triangle-fill'; ?>"></i>
-            <span><?= e($flash['msg']); ?></span>
-        </div>
-    <?php endif; ?>
-
-    <?php if ($schemaErrors): ?>
-        <div class="ps-alert bad" role="alert">
-            <i class="bi bi-database-exclamation"></i>
-            <span>Struktur database belum sesuai: <?= e(implode(' ', $schemaErrors)); ?></span>
-        </div>
-    <?php else: ?>
-
-        <?php if (!$hasPppoeCol): ?>
-            <div class="ps-alert warn">
-                <i class="bi bi-info-circle-fill"></i>
-                <span>
-                    Kolom <code>customers.pppoe_username</code> belum ada, jadi username PPPoE tidak bisa disimpan
-                    dan data real-time pelanggan tidak bisa dibaca. Jalankan sekali di phpMyAdmin:
-                    <code>ALTER TABLE customers ADD COLUMN pppoe_username VARCHAR(64) NULL, ADD UNIQUE KEY uq_customers_pppoe (pppoe_username);</code>
-                </span>
+            <!-- ===== HERO ===== -->
+            <div class="ps-hero">
+                <div class="ps-hero-text">
+                    <span class="ps-hero-kicker"><i class="bi bi-lightning-charge-fill" aria-hidden="true"></i> Alur pemasangan</span>
+                    <h2>Dari pengajuan sampai internet menyala</h2>
+                    <p>Tandai survei, tugaskan teknisi, lalu aktifkan pelanggan setelah router terpasang. Setiap langkah langsung tampil di Status Order pelanggan.</p>
+                </div>
+                <ol class="ps-hero-flow" aria-label="Langkah kerja">
+                    <li><span>1</span><div><strong>Survei &amp; jadwal</strong><small>Admin</small></div></li>
+                    <li><span>2</span><div><strong>Pasang router</strong><small>Teknisi</small></div></li>
+                    <li><span>3</span><div><strong>Aktifkan</strong><small>Admin</small></div></li>
+                </ol>
             </div>
-        <?php endif; ?>
 
-        <?php if ($technicians === []): ?>
-            <div class="ps-alert warn">
-                <i class="bi bi-person-exclamation"></i>
-                <span>Daftar akun teknisi tidak ditemukan di tabel <code>users</code>. Nama teknisi diketik manual dan harus
-                    <strong>persis sama</strong> dengan nama akun teknisi agar pekerjaannya muncul di portal teknisi.</span>
-            </div>
-        <?php endif; ?>
-
-        <?php if ($loadError !== ''): ?>
-            <div class="ps-alert bad" role="alert"><i class="bi bi-exclamation-triangle-fill"></i><span><?= e($loadError); ?></span></div>
-        <?php endif; ?>
-
-        <nav class="ps-tabs" aria-label="Tahap pemasangan">
-            <?php foreach ($tabs as $key => $label): ?>
-                <a href="pemasangan.php?tab=<?= e($key); ?>" class="<?= $tab === $key ? 'is-active' : ''; ?>" <?= $tab === $key ? 'aria-current="page"' : ''; ?>>
-                    <?= e($label); ?><b><?= count($groups[$key]); ?></b>
-                </a>
-            <?php endforeach; ?>
-        </nav>
-
-        <section class="ps-card">
-            <?php if ($list === []): ?>
-                <div class="ps-empty">
-                    <i class="bi bi-inbox"></i>
-                    Tidak ada pengajuan di tahap ini.
+            <?php if ($flash): ?>
+                <div class="ps-toast <?= $flash['type'] === 'success' ? 'is-ok' : 'is-bad'; ?>" role="<?= $flash['type'] === 'success' ? 'status' : 'alert'; ?>" data-ps-toast>
+                    <i class="bi <?= $flash['type'] === 'success' ? 'bi-check-circle-fill' : 'bi-exclamation-octagon-fill'; ?>" aria-hidden="true"></i>
+                    <span><?= e($flash['msg']); ?></span>
+                    <button type="button" class="ps-toast-close" aria-label="Tutup pesan" data-ps-toast-close><i class="bi bi-x-lg"></i></button>
                 </div>
             <?php endif; ?>
 
-            <?php foreach ($list as $r): ?>
-                <?php
-                $pid = (int) $r['pg_id'];
-                $nomor = trim((string) $r['pg_nomor']) ?: ('#' . $pid);
-                $paket = $r['pk_nama'] ? ps_nama_paket($r['pk_nama']) . ($r['pk_speed'] !== null ? ' · ' . (float) $r['pk_speed'] . ' Mbps' : '') : '-';
-                $iStatus = strtolower((string) $r['i_status']);
-                $badge = match ($iStatus) {
-                    'dijadwalkan' => ['Terjadwal', 'info'],
-                    'proses'      => ['Sedang dikerjakan', 'warn'],
-                    'selesai'     => ps_is_active_status($r['c_status']) ? ['Pelanggan aktif', 'ok'] : ['Terpasang, belum aktif', 'warn'],
-                    default       => ['Belum dijadwalkan', ''],
-                };
-                $suggestPppoe = trim((string) ($r['c_pppoe'] ?: $r['c_cid']));
-                ?>
-                <article class="ps-row">
-                    <div>
-                        <div class="ps-label">Pengajuan</div>
-                        <strong><?= e($nomor); ?></strong>
-                        <small>Masuk <?= e(ps_date($r['pg_created'], false)); ?><?= $r['pg_status'] ? ' · status: ' . e($r['pg_status']) : ''; ?></small>
-                        <div style="margin-top:6px"><span class="ps-badge <?= e($badge[1]); ?>"><?= e($badge[0]); ?></span></div>
+            <?php if ($schemaErrors): ?>
+                <div class="ps-notice is-bad" role="alert">
+                    <i class="bi bi-database-exclamation" aria-hidden="true"></i>
+                    <div><strong>Struktur database belum sesuai</strong><span><?= e(implode(' ', $schemaErrors)); ?></span></div>
+                </div>
+            <?php else: ?>
+
+                <?php if (!$hasPppoeCol): ?>
+                    <div class="ps-notice is-warn">
+                        <i class="bi bi-info-circle-fill" aria-hidden="true"></i>
+                        <div>
+                            <strong>Kolom username PPPoE belum ada</strong>
+                            <span>Jalankan sekali di phpMyAdmin supaya aktivasi dan data real-time pelanggan berjalan:</span>
+                            <code>ALTER TABLE customers ADD COLUMN pppoe_username VARCHAR(64) NULL, ADD UNIQUE KEY uq_customers_pppoe (pppoe_username);</code>
+                        </div>
                     </div>
+                <?php endif; ?>
 
-                    <div>
-                        <div class="ps-label">Pelanggan</div>
-                        <strong><?= e($r['c_nama'] ?: '— belum terhubung —'); ?></strong>
-                        <small><?= $r['c_cid'] ? 'CID ' . e($r['c_cid']) . ' · ' : ''; ?><?= e($r['c_telp'] ?: ($r['pg_telp'] ?: '-')); ?></small>
-                        <small><?= e($r['pg_alamat'] ?: '-'); ?></small>
+                <?php if ($technicians === []): ?>
+                    <div class="ps-notice is-warn">
+                        <i class="bi bi-person-exclamation" aria-hidden="true"></i>
+                        <div>
+                            <strong>Belum ada akun teknisi aktif</strong>
+                            <span>Buat akun di tabel <code>users</code> dengan role <code>teknisi</code> dan status aktif. Sementara itu nama teknisi diketik manual dan harus sama persis dengan nama akunnya.</span>
+                        </div>
                     </div>
+                <?php endif; ?>
 
-                    <div>
-                        <div class="ps-label">Paket</div>
-                        <strong><?= e($paket); ?></strong>
-                        <?php if ($r['pk_wilayah']): ?><small>Wilayah <?= e($r['pk_wilayah']); ?></small><?php endif; ?>
-                        <?php if ($r['i_teknisi']): ?>
-                            <div class="ps-label" style="margin-top:8px">Teknisi</div>
-                            <strong><?= e($r['i_teknisi']); ?></strong>
-                            <small>Jadwal <?= e(ps_date($r['i_jadwal'])); ?></small>
-                            <?php if ($iStatus === 'selesai'): ?><small>Selesai <?= e(ps_date($r['i_selesai'])); ?></small><?php endif; ?>
-                        <?php endif; ?>
+                <?php if ($loadError !== ''): ?>
+                    <div class="ps-notice is-bad" role="alert"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i><div><strong>Gagal memuat</strong><span><?= e($loadError); ?></span></div></div>
+                <?php endif; ?>
+
+                <!-- ===== TAHAP (tab) ===== -->
+                <nav class="ps-stages" aria-label="Tahap pemasangan">
+                    <?php foreach ($tabs as $key => $label): ?>
+                        <?php [$icon, $title, $hint] = $tabMeta[$key]; $count = count($groups[$key]); ?>
+                        <a href="pemasangan.php?tab=<?= e($key); ?>"
+                           class="ps-stage<?= $tab === $key ? ' is-active' : ''; ?><?= $count > 0 && in_array($key, ['jadwal', 'aktivasi'], true) ? ' needs-action' : ''; ?>"
+                           <?= $tab === $key ? 'aria-current="page"' : ''; ?>>
+                            <span class="ps-stage-icon"><i class="bi <?= e($icon); ?>" aria-hidden="true"></i></span>
+                            <span class="ps-stage-text">
+                                <strong><?= e($title); ?></strong>
+                                <small><?= e($hint); ?></small>
+                            </span>
+                            <span class="ps-stage-count"><?= $count; ?></span>
+                        </a>
+                    <?php endforeach; ?>
+                </nav>
+
+                <!-- ===== TOOLBAR ===== -->
+                <div class="ps-toolbar">
+                    <div class="ps-toolbar-title">
+                        <h3><?= e($tabMeta[$tab][1]); ?></h3>
+                        <span><?= count($list); ?> pengajuan</span>
                     </div>
+                    <?php if ($list !== []): ?>
+                        <label class="ps-search">
+                            <i class="bi bi-search" aria-hidden="true"></i>
+                            <span class="visually-hidden">Cari pengajuan</span>
+                            <input type="search" placeholder="Cari nama, CID, nomor pengajuan…" data-ps-search autocomplete="off">
+                        </label>
+                    <?php endif; ?>
+                </div>
 
-                    <div>
-                        <?php if ($tab === 'jadwal' && !in_array(strtolower((string) $r['pg_status']), ['approved', 'disetujui'], true)): ?>
-                            <form method="post" class="ps-form" style="margin-bottom:12px">
-                                <input type="hidden" name="csrf" value="<?= e($csrf); ?>">
-                                <input type="hidden" name="action" value="approve">
-                                <input type="hidden" name="id_pengajuan" value="<?= $pid; ?>">
-                                <button type="submit" class="ps-btn" style="background:#475569"><i class="bi bi-clipboard-check"></i> Survei &amp; validasi selesai</button>
-                            </form>
-                        <?php elseif ($tab === 'jadwal'): ?>
-                            <p class="ps-note" style="margin-bottom:10px"><i class="bi bi-check-circle-fill" style="color:var(--green)"></i> Survei selesai. Lanjutkan dengan menjadwalkan teknisi.</p>
-                        <?php endif; ?>
+                <!-- ===== DAFTAR ===== -->
+                <div class="ps-list" data-ps-list>
+                    <?php if ($list === []): ?>
+                        <div class="ps-empty">
+                            <span class="ps-empty-icon"><i class="bi bi-inbox" aria-hidden="true"></i></span>
+                            <strong>Tidak ada pengajuan di tahap ini</strong>
+                            <span>Pengajuan akan muncul di sini saat mencapai tahap <?= e(strtolower($tabMeta[$tab][1])); ?>.</span>
+                        </div>
+                    <?php endif; ?>
 
-                        <?php if ($tab === 'jadwal' || ($tab === 'proses' && $iStatus === 'dijadwalkan')): ?>
-                            <form method="post" class="ps-form">
-                                <input type="hidden" name="csrf" value="<?= e($csrf); ?>">
-                                <input type="hidden" name="action" value="schedule">
-                                <input type="hidden" name="id_pengajuan" value="<?= $pid; ?>">
+                    <?php foreach ($list as $r): ?>
+                        <?php
+                        $pid = (int) $r['pg_id'];
+                        $nomor = trim((string) $r['pg_nomor']) ?: ('#' . $pid);
+                        $paketNama = $r['pk_nama'] ? ps_nama_paket($r['pk_nama']) : '-';
+                        $paketSpeed = $r['pk_speed'] !== null ? (float) $r['pk_speed'] : null;
+                        $iStatus = strtolower((string) $r['i_status']);
+                        $stage = ps_stage($r);
+                        [$badgeText, $badgeTone, $badgeIcon] = PS_STAGE_BADGE[$stage];
+                        $suggestPppoe = trim((string) ($r['c_pppoe'] ?: $r['c_cid']));
+                        $namaPelanggan = (string) ($r['c_nama'] ?: '');
+                        $initial = $namaPelanggan !== '' ? mb_strtoupper(mb_substr($namaPelanggan, 0, 1)) : '?';
+                        $approved = in_array(strtolower((string) $r['pg_status']), ['approved', 'disetujui'], true);
+                        $searchText = mb_strtolower($nomor . ' ' . $namaPelanggan . ' ' . $r['c_cid'] . ' ' . $r['c_telp'] . ' ' . $r['pg_alamat'] . ' ' . $paketNama . ' ' . $r['i_teknisi']);
+                        ?>
+                        <article class="ps-card" data-ps-item data-search="<?= e($searchText); ?>">
 
-                                <label for="tek<?= $pid; ?>">Teknisi</label>
-                                <?php if ($technicians !== []): ?>
-                                    <select id="tek<?= $pid; ?>" name="teknisi" required>
-                                        <option value="">Pilih teknisi…</option>
-                                        <?php foreach ($technicians as $t): ?>
-                                            <option value="<?= e($t); ?>" <?= $t === $r['i_teknisi'] ? 'selected' : ''; ?>><?= e($t); ?></option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                <?php else: ?>
-                                    <input id="tek<?= $pid; ?>" name="teknisi" maxlength="100" required value="<?= e($r['i_teknisi'] ?? ''); ?>" placeholder="Nama akun teknisi">
-                                <?php endif; ?>
+                            <header class="ps-card-head">
+                                <div class="ps-card-id">
+                                    <span class="ps-avatar" aria-hidden="true"><?= e($initial); ?></span>
+                                    <div>
+                                        <strong><?= e($namaPelanggan !== '' ? $namaPelanggan : 'Pelanggan belum terhubung'); ?></strong>
+                                        <small><i class="bi bi-hash" aria-hidden="true"></i><?= e($nomor); ?> · masuk <?= e(ps_date($r['pg_created'], false)); ?></small>
+                                    </div>
+                                </div>
+                                <span class="ps-badge <?= e($badgeTone); ?>"><i class="bi <?= e($badgeIcon); ?>" aria-hidden="true"></i><?= e($badgeText); ?></span>
+                            </header>
 
-                                <label for="jdw<?= $pid; ?>">Tanggal &amp; jam</label>
-                                <input id="jdw<?= $pid; ?>" type="datetime-local" name="tanggal_jadwal" required min="<?= e($minDate); ?>"
-                                       value="<?= $r['i_jadwal'] && strtotime((string) $r['i_jadwal']) ? e(date('Y-m-d\TH:i', strtotime((string) $r['i_jadwal']))) : ''; ?>">
+                            <ol class="ps-track" aria-label="Progres: <?= e(PS_STAGE_LABELS[$stage]); ?>">
+                                <?php foreach (PS_STAGE_LABELS as $i => $label): ?>
+                                    <li class="<?= $i < $stage ? 'is-done' : ($i === $stage ? 'is-now' : ''); ?>"><span><?= e($label); ?></span></li>
+                                <?php endforeach; ?>
+                            </ol>
 
-                                <label for="cat<?= $pid; ?>">Catatan untuk teknisi (opsional)</label>
-                                <textarea id="cat<?= $pid; ?>" name="catatan" maxlength="500"></textarea>
+                            <div class="ps-card-body">
+                                <dl class="ps-facts">
+                                    <div>
+                                        <dt><i class="bi bi-person-badge" aria-hidden="true"></i> CID</dt>
+                                        <dd class="is-mono"><?= e($r['c_cid'] ?: '-'); ?></dd>
+                                    </div>
+                                    <div>
+                                        <dt><i class="bi bi-telephone" aria-hidden="true"></i> Telepon</dt>
+                                        <dd><?= e($r['c_telp'] ?: ($r['pg_telp'] ?: '-')); ?></dd>
+                                    </div>
+                                    <div class="is-wide">
+                                        <dt><i class="bi bi-geo-alt" aria-hidden="true"></i> Alamat pemasangan</dt>
+                                        <dd><?= e($r['pg_alamat'] ?: '-'); ?></dd>
+                                    </div>
+                                    <div>
+                                        <dt><i class="bi bi-box-seam" aria-hidden="true"></i> Paket</dt>
+                                        <dd>
+                                            <span class="ps-plan"><?= e($paketNama); ?><?php if ($paketSpeed !== null): ?> <b><?= e(rtrim(rtrim(number_format($paketSpeed, 1, ',', '.'), '0'), ',')); ?> Mbps</b><?php endif; ?></span>
+                                            <?php if ($r['pk_wilayah']): ?><small class="ps-region"><?= e($r['pk_wilayah']); ?></small><?php endif; ?>
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt><i class="bi bi-person-gear" aria-hidden="true"></i> Teknisi</dt>
+                                        <dd>
+                                            <?php if ($r['i_teknisi']): ?>
+                                                <?= e($r['i_teknisi']); ?>
+                                                <small><?= e(ps_date($r['i_jadwal'])); ?></small>
+                                                <?php if ($iStatus === 'selesai'): ?><small class="is-ok-text">Selesai <?= e(ps_date($r['i_selesai'])); ?></small><?php endif; ?>
+                                            <?php else: ?>
+                                                <span class="ps-dim">Belum ditugaskan</span>
+                                            <?php endif; ?>
+                                        </dd>
+                                    </div>
+                                </dl>
 
-                                <button type="submit" class="ps-btn">
-                                    <i class="bi bi-calendar-check"></i>
-                                    <?= $iStatus === 'dijadwalkan' ? 'Simpan jadwal baru' : 'Jadwalkan & tugaskan'; ?>
-                                </button>
-                            </form>
-
-                        <?php elseif ($tab === 'proses'): ?>
-                            <p class="ps-note">Teknisi sedang mengerjakan. Pelanggan bisa diaktifkan setelah teknisi menekan <strong>Selesai</strong> di portal teknisi.</p>
-
-                        <?php elseif ($tab === 'aktivasi'): ?>
-                            <form method="post" class="ps-form" onsubmit="return confirm('Aktifkan pelanggan ini? Status layanannya akan menjadi aktif.');">
-                                <input type="hidden" name="csrf" value="<?= e($csrf); ?>">
-                                <input type="hidden" name="action" value="activate">
-                                <input type="hidden" name="id_pengajuan" value="<?= $pid; ?>">
-
-                                <?php if ($hasPppoeCol): ?>
-                                    <label for="ppp<?= $pid; ?>">Username PPPoE (nama PPP secret di MikroTik)</label>
-                                    <input id="ppp<?= $pid; ?>" name="pppoe_username" required maxlength="64"
-                                           pattern="[A-Za-z0-9._@\-]{2,64}" value="<?= e($suggestPppoe); ?>">
-                                    <?php if ($mikrotikOn && $suggestPppoe !== ''): ?>
-                                        <?php if (isset($secretCheck[strtolower($suggestPppoe)])): ?>
-                                            <span class="ps-badge ok"><i class="bi bi-check-circle-fill"></i> Secret ditemukan di MikroTik</span>
-                                        <?php else: ?>
-                                            <span class="ps-badge bad"><i class="bi bi-x-circle-fill"></i> Secret "<?= e($suggestPppoe); ?>" belum ada di MikroTik</span>
-                                        <?php endif; ?>
+                                <div class="ps-action">
+                                    <?php if ($tab === 'jadwal' && !$approved): ?>
+                                        <div class="ps-action-step">
+                                            <span class="ps-action-num">1</span>
+                                            <div>
+                                                <strong>Survei &amp; validasi</strong>
+                                                <small>Tandai setelah lokasi dan data pelanggan dicek.</small>
+                                            </div>
+                                        </div>
+                                        <form method="post" data-ps-form>
+                                            <input type="hidden" name="csrf" value="<?= e($csrf); ?>">
+                                            <input type="hidden" name="action" value="approve">
+                                            <input type="hidden" name="id_pengajuan" value="<?= $pid; ?>">
+                                            <button type="submit" class="ps-btn is-soft is-block"><i class="bi bi-clipboard-check" aria-hidden="true"></i> Survei selesai</button>
+                                        </form>
+                                        <div class="ps-divider"><span>lalu</span></div>
+                                    <?php elseif ($tab === 'jadwal'): ?>
+                                        <div class="ps-done-line"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> Survei selesai</div>
                                     <?php endif; ?>
-                                <?php endif; ?>
 
-                                <button type="submit" class="ps-btn green"><i class="bi bi-power"></i> Aktifkan pelanggan</button>
-                                <p class="ps-note">Buat PPP secret di MikroTik lebih dulu dengan profil kecepatan sesuai paket.</p>
-                            </form>
+                                    <?php if ($tab === 'jadwal' || ($tab === 'proses' && $iStatus === 'dijadwalkan')): ?>
+                                        <?php if ($tab === 'jadwal'): ?>
+                                            <div class="ps-action-step">
+                                                <span class="ps-action-num">2</span>
+                                                <div>
+                                                    <strong>Tugaskan teknisi</strong>
+                                                    <small>Pekerjaan langsung muncul di portal teknisi.</small>
+                                                </div>
+                                            </div>
+                                        <?php else: ?>
+                                            <div class="ps-action-step">
+                                                <span class="ps-action-num"><i class="bi bi-arrow-repeat" aria-hidden="true"></i></span>
+                                                <div>
+                                                    <strong>Ubah jadwal</strong>
+                                                    <small>Bisa diubah selama teknisi belum mulai bekerja.</small>
+                                                </div>
+                                            </div>
+                                        <?php endif; ?>
+                                        <form method="post" class="ps-form" data-ps-form>
+                                            <input type="hidden" name="csrf" value="<?= e($csrf); ?>">
+                                            <input type="hidden" name="action" value="schedule">
+                                            <input type="hidden" name="id_pengajuan" value="<?= $pid; ?>">
 
-                        <?php else: ?>
-                            <p class="ps-note">
-                                <i class="bi bi-check-circle-fill" style="color:var(--green)"></i>
-                                Aktif<?= $r['c_pppoe'] ? ' · PPPoE <strong>' . e($r['c_pppoe']) . '</strong>' : ''; ?>
-                            </p>
-                        <?php endif; ?>
-                    </div>
-                </article>
-            <?php endforeach; ?>
-        </section>
-    <?php endif; ?>
+                                            <div class="ps-field">
+                                                <label for="tek<?= $pid; ?>">Teknisi</label>
+                                                <?php if ($technicians !== []): ?>
+                                                    <select id="tek<?= $pid; ?>" name="teknisi" required>
+                                                        <option value="">Pilih teknisi…</option>
+                                                        <?php foreach ($technicians as $t): ?>
+                                                            <option value="<?= e($t); ?>" <?= $t === $r['i_teknisi'] ? 'selected' : ''; ?>><?= e($t); ?></option>
+                                                        <?php endforeach; ?>
+                                                    </select>
+                                                <?php else: ?>
+                                                    <input id="tek<?= $pid; ?>" name="teknisi" maxlength="100" required value="<?= e($r['i_teknisi'] ?? ''); ?>" placeholder="Nama akun teknisi">
+                                                <?php endif; ?>
+                                            </div>
+
+                                            <div class="ps-field">
+                                                <label for="jdw<?= $pid; ?>">Tanggal &amp; jam</label>
+                                                <input id="jdw<?= $pid; ?>" type="datetime-local" name="tanggal_jadwal" required min="<?= e($minDate); ?>"
+                                                       value="<?= $r['i_jadwal'] && strtotime((string) $r['i_jadwal']) ? e(date('Y-m-d\TH:i', strtotime((string) $r['i_jadwal']))) : ''; ?>">
+                                                <div class="ps-chips" data-ps-quick="jdw<?= $pid; ?>" aria-label="Pilihan cepat jadwal">
+                                                    <button type="button" data-day="1" data-time="09:00">Besok 09.00</button>
+                                                    <button type="button" data-day="1" data-time="13:00">Besok 13.00</button>
+                                                    <button type="button" data-day="2" data-time="09:00">Lusa 09.00</button>
+                                                </div>
+                                            </div>
+
+                                            <div class="ps-field">
+                                                <label for="cat<?= $pid; ?>">Catatan untuk teknisi <span class="ps-opt">opsional</span></label>
+                                                <textarea id="cat<?= $pid; ?>" name="catatan" maxlength="500" rows="2" placeholder="Misal: bawa ONT cadangan, hubungi dulu sebelum datang"></textarea>
+                                            </div>
+
+                                            <button type="submit" class="ps-btn is-primary is-block">
+                                                <i class="bi bi-calendar-check" aria-hidden="true"></i>
+                                                <?= $iStatus === 'dijadwalkan' ? 'Simpan jadwal baru' : 'Jadwalkan &amp; tugaskan'; ?>
+                                            </button>
+                                        </form>
+
+                                    <?php elseif ($tab === 'proses'): ?>
+                                        <div class="ps-wait">
+                                            <span class="ps-wait-icon"><i class="bi bi-tools" aria-hidden="true"></i></span>
+                                            <strong>Teknisi sedang di lapangan</strong>
+                                            <small>Kartu ini pindah ke <b>Perlu diaktifkan</b> setelah teknisi menekan <b>Selesai</b> di portal teknisi.</small>
+                                        </div>
+
+                                    <?php elseif ($tab === 'aktivasi'): ?>
+                                        <div class="ps-action-step">
+                                            <span class="ps-action-num"><i class="bi bi-power" aria-hidden="true"></i></span>
+                                            <div>
+                                                <strong>Aktifkan layanan</strong>
+                                                <small>Buat PPP secret di MikroTik dengan profil sesuai paket terlebih dahulu.</small>
+                                            </div>
+                                        </div>
+                                        <form method="post" class="ps-form" data-ps-form
+                                              data-ps-confirm="Aktifkan <?= e($namaPelanggan !== '' ? $namaPelanggan : 'pelanggan ini'); ?>? Status layanannya akan menjadi aktif dan langganan mulai berjalan hari ini.">
+                                            <input type="hidden" name="csrf" value="<?= e($csrf); ?>">
+                                            <input type="hidden" name="action" value="activate">
+                                            <input type="hidden" name="id_pengajuan" value="<?= $pid; ?>">
+
+                                            <?php if ($hasPppoeCol): ?>
+                                                <div class="ps-field">
+                                                    <label for="ppp<?= $pid; ?>">Username PPPoE</label>
+                                                    <div class="ps-input-icon">
+                                                        <i class="bi bi-key" aria-hidden="true"></i>
+                                                        <input id="ppp<?= $pid; ?>" class="is-mono" name="pppoe_username" required maxlength="64"
+                                                               pattern="[A-Za-z0-9._@\-]{2,64}" value="<?= e($suggestPppoe); ?>"
+                                                               aria-describedby="ppph<?= $pid; ?>">
+                                                    </div>
+                                                    <small id="ppph<?= $pid; ?>" class="ps-hint">Sama dengan nama PPP secret di MikroTik. Terisi otomatis dari CID.</small>
+                                                    <?php if ($mikrotikOn && $suggestPppoe !== ''): ?>
+                                                        <?php if (isset($secretCheck[strtolower($suggestPppoe)])): ?>
+                                                            <span class="ps-check is-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> Secret ditemukan di MikroTik</span>
+                                                        <?php else: ?>
+                                                            <span class="ps-check is-bad"><i class="bi bi-x-circle-fill" aria-hidden="true"></i> Secret "<?= e($suggestPppoe); ?>" belum ada di MikroTik</span>
+                                                        <?php endif; ?>
+                                                    <?php endif; ?>
+                                                </div>
+                                            <?php endif; ?>
+
+                                            <button type="submit" class="ps-btn is-success is-block"><i class="bi bi-power" aria-hidden="true"></i> Aktifkan pelanggan</button>
+                                        </form>
+
+                                    <?php else: ?>
+                                        <div class="ps-wait is-ok">
+                                            <span class="ps-wait-icon"><i class="bi bi-wifi" aria-hidden="true"></i></span>
+                                            <strong>Internet aktif</strong>
+                                            <?php if ($r['c_pppoe']): ?>
+                                                <small>PPPoE <b class="is-mono"><?= e($r['c_pppoe']); ?></b></small>
+                                            <?php else: ?>
+                                                <small>Pelanggan sudah bisa memakai layanan.</small>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+                        </article>
+                    <?php endforeach; ?>
+
+                    <?php if ($list !== []): ?>
+                        <div class="ps-empty is-search" data-ps-noresult hidden>
+                            <span class="ps-empty-icon"><i class="bi bi-search" aria-hidden="true"></i></span>
+                            <strong>Tidak ada yang cocok</strong>
+                            <span>Coba kata kunci lain, misalnya nama pelanggan atau CID.</span>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
 
             <footer class="page-footer">YESNET Internal Operations <span>·</span> <?= date('Y') ?></footer>
         </section>
     </main>
 </div>
+
+<!-- Dialog konfirmasi (dipakai pemasangan.js) -->
+<dialog class="ps-dialog" id="psConfirm" aria-labelledby="psConfirmTitle">
+    <form method="dialog">
+        <span class="ps-dialog-icon"><i class="bi bi-power" aria-hidden="true"></i></span>
+        <h3 id="psConfirmTitle">Aktifkan pelanggan?</h3>
+        <p data-ps-confirm-text></p>
+        <div class="ps-dialog-actions">
+            <button value="cancel" class="ps-btn is-ghost">Batal</button>
+            <button value="ok" class="ps-btn is-success"><i class="bi bi-power" aria-hidden="true"></i> Ya, aktifkan</button>
+        </div>
+    </form>
+</dialog>
+
 <script src="assets/admin.js"></script>
 </body>
 </html>
