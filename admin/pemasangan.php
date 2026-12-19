@@ -47,8 +47,15 @@ header('Referrer-Policy: same-origin');
 | Hanya ditulis jika kolom status menerima nilai tersebut (ENUM dicek otomatis).
 | Ubah di sini bila halaman Status Order pelanggan memakai nilai lain.
 */
+/* Nilai ini dibaca halaman Status Order pelanggan (status_order.php):
+   approved = survei selesai, scheduled = terjadwal, installed = terpasang (diisi portal teknisi).
+   Saat aktivasi, status pengajuan TIDAK diubah (tetap 'installed'); tahap aktif dibaca
+   dari subscription.status dan customers.status_langganan. */
+const PS_STATUS_APPROVED  = ['approved', 'disetujui'];
 const PS_STATUS_SCHEDULED = ['scheduled', 'dijadwalkan', 'terjadwal'];
-const PS_STATUS_ACTIVATED = ['active', 'aktif', 'activated', 'completed', 'selesai'];
+
+/* Nilai subscription.status saat diaktifkan. */
+const PS_SUBSCRIPTION_ACTIVE = ['active', 'aktif'];
 
 /* Nilai status_langganan pelanggan saat diaktifkan (yang pertama diterima kolom). */
 const PS_CUSTOMER_ACTIVE = ['aktif', 'active'];
@@ -336,6 +343,26 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$schemaErrors) {
     }
     $customerId = (int) ($pg['customer_id'] ?? 0);
 
+    /* ---------- 0. Survei & validasi selesai ---------- */
+    if ($action === 'approve') {
+        $approved = ps_allowed_value($conn, 'pengajuan_pemasangan', 'status', PS_STATUS_APPROVED);
+        $current = strtolower(trim((string) ($pg['status'] ?? '')));
+        if ($approved === null) {
+            ps_flash('error', 'Kolom status pengajuan tidak menerima nilai "approved".');
+        } elseif (in_array($current, ['approved', 'scheduled', 'installed'], true)) {
+            ps_flash('error', 'Pengajuan ini sudah melewati tahap survei.');
+        } else {
+            try {
+                ps_exec($conn, 'UPDATE pengajuan_pemasangan SET status = ? WHERE id = ?', 'si', [$approved, $pengajuanId]);
+                ps_flash('success', 'Survei & validasi ditandai selesai. Tahap ini tercentang di Status Order pelanggan.');
+            } catch (Throwable $e) {
+                error_log('[ADMIN PEMASANGAN] approve gagal: ' . $e->getMessage());
+                ps_flash('error', 'Status survei gagal disimpan. Cek error log server.');
+            }
+        }
+        ps_redirect($self);
+    }
+
     /* ---------- 1. Jadwalkan & tugaskan teknisi ---------- */
     if ($action === 'schedule') {
         $teknisi = trim((string) ($_POST['teknisi'] ?? ''));
@@ -470,10 +497,44 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$schemaErrors) {
                 }
             }
 
+            /* Langganan terbaru pelanggan (tabel subscription) ikut diaktifkan,
+               karena Status Order membaca subscription.status untuk tahap "Aktivasi". */
+            $sub = null;
+            if (ps_has($conn, 'subscription', 'id_customer') && ps_has($conn, 'subscription', 'status')) {
+                $sub = ps_query($conn, 'SELECT * FROM subscription WHERE id_customer = ? ORDER BY id DESC LIMIT 1 FOR UPDATE', 'i', [$customerId])[0] ?? null;
+            }
+            if ($sub) {
+                $subActive = ps_allowed_value($conn, 'subscription', 'status', PS_SUBSCRIPTION_ACTIVE);
+                if ($subActive === null) {
+                    throw new InvalidArgumentException('Kolom subscription.status tidak menerima nilai "active".');
+                }
+                $months = max(1, (int) ($sub['masa_berlangganan_bulan'] ?? 1));
+                $subSet = ['status = ?'];
+                $subTypes = 's';
+                $subVals = [$subActive];
+                if (ps_has($conn, 'subscription', 'tanggal_mulai')) {
+                    $subSet[] = 'tanggal_mulai = CURDATE()';
+                }
+                if (ps_has($conn, 'subscription', 'tanggal_berakhir')) {
+                    $subSet[] = 'tanggal_berakhir = DATE_ADD(CURDATE(), INTERVAL ? MONTH)';
+                    $subTypes .= 'i';
+                    $subVals[] = $months;
+                }
+                $subTypes .= 'i';
+                $subVals[] = (int) $sub['id'];
+                ps_exec($conn, 'UPDATE subscription SET ' . implode(', ', $subSet) . ' WHERE id = ?', $subTypes, $subVals);
+            }
+
             $set = ['status_langganan = ?'];
             $types = 's';
             $vals = [$activeValue];
+            if (ps_has($conn, 'customers', 'tgl_mulai')) {
+                $set[] = 'tgl_mulai = COALESCE(tgl_mulai, NOW())';
+            }
             $paketId = (int) ($pg['paket_id'] ?? 0);
+            if ($paketId <= 0 && $sub) {
+                $paketId = (int) ($sub['paket_id'] ?? 0);
+            }
             if ($paketId > 0 && ps_has($conn, 'customers', 'paket_id')) {
                 $set[] = 'paket_id = ?';
                 $types .= 'i';
@@ -487,11 +548,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$schemaErrors) {
             $types .= 'i';
             $vals[] = $customerId;
             ps_exec($conn, 'UPDATE customers SET ' . implode(', ', $set) . ' WHERE id = ?', $types, $vals);
-
-            $pgStatus = ps_allowed_value($conn, 'pengajuan_pemasangan', 'status', PS_STATUS_ACTIVATED);
-            if ($pgStatus !== null) {
-                ps_exec($conn, 'UPDATE pengajuan_pemasangan SET status = ? WHERE id = ?', 'si', [$pgStatus, $pengajuanId]);
-            }
 
             $conn->commit();
             ps_flash('success', 'Pelanggan diaktifkan. Halaman pelanggan sekarang menampilkan layanan aktif.'
@@ -686,7 +742,7 @@ $minDate = date('Y-m-d\TH:i');
     <p class="ps-intro">Jadwalkan teknisi untuk pengajuan baru, lalu aktifkan pelanggan setelah pemasangan selesai.</p>
 
     <div class="ps-flow" aria-label="Alur pemasangan">
-        <div><strong>1. Admin menjadwalkan</strong>Pilih teknisi dan tanggal. Pekerjaan muncul di portal teknisi.</div>
+        <div><strong>1. Admin survei &amp; menjadwalkan</strong>Tandai survei selesai, lalu pilih teknisi dan tanggal. Pekerjaan muncul di portal teknisi.</div>
         <div><strong>2. Teknisi memasang</strong>Teknisi menekan Mulai, lalu Selesai setelah router terpasang.</div>
         <div><strong>3. Admin mengaktifkan</strong>Isi username PPPoE, lalu pelanggan langsung aktif di portalnya.</div>
     </div>
@@ -786,6 +842,17 @@ $minDate = date('Y-m-d\TH:i');
                     </div>
 
                     <div>
+                        <?php if ($tab === 'jadwal' && !in_array(strtolower((string) $r['pg_status']), ['approved', 'disetujui'], true)): ?>
+                            <form method="post" class="ps-form" style="margin-bottom:12px">
+                                <input type="hidden" name="csrf" value="<?= e($csrf); ?>">
+                                <input type="hidden" name="action" value="approve">
+                                <input type="hidden" name="id_pengajuan" value="<?= $pid; ?>">
+                                <button type="submit" class="ps-btn" style="background:#475569"><i class="bi bi-clipboard-check"></i> Survei &amp; validasi selesai</button>
+                            </form>
+                        <?php elseif ($tab === 'jadwal'): ?>
+                            <p class="ps-note" style="margin-bottom:10px"><i class="bi bi-check-circle-fill" style="color:var(--green)"></i> Survei selesai. Lanjutkan dengan menjadwalkan teknisi.</p>
+                        <?php endif; ?>
+
                         <?php if ($tab === 'jadwal' || ($tab === 'proses' && $iStatus === 'dijadwalkan')): ?>
                             <form method="post" class="ps-form">
                                 <input type="hidden" name="csrf" value="<?= e($csrf); ?>">

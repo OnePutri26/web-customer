@@ -290,42 +290,46 @@ if (!$dbError && $sub) {
     $dibayar = $tg
         && strtolower((string) ($tg['status'] ?? '')) === 'paid';
 
+    /*
+     * Tahap dihitung dari data yang diisi admin (admin/pemasangan.php) dan
+     * teknisi (portal teknisi). Status instalasi juga dibaca langsung agar
+     * timeline tetap benar walaupun status pengajuan belum ikut diperbarui.
+     *
+     *   0 Survey & validasi   -> pengajuan baru / sudah dibayar
+     *   1 Jadwal instalasi    -> pengajuan 'approved' (survei selesai)
+     *   2 Teknisi datang      -> terjadwal (pengajuan 'scheduled' / instalasi 'dijadwalkan')
+     *   3 Instalasi selesai   -> teknisi menekan Mulai (instalasi 'proses')
+     *   4 Aktivasi customer   -> terpasang (pengajuan 'installed' / instalasi 'selesai')
+     *   5 Customer aktif      -> subscription aktif
+     *   6 Semua selesai       -> customers.status_langganan aktif
+     */
     if ($pg) {
-        $statusPengajuan = strtolower(
-            (string) ($pg['status'] ?? '')
-        );
+        $statusPengajuan = strtolower(trim((string) ($pg['status'] ?? '')));
+        $statusInstalasi = strtolower(trim((string) ($ins['status'] ?? '')));
 
-        if ($statusPengajuan === 'approved') {
-            $done = 1;
-
-        } elseif ($statusPengajuan === 'scheduled') {
-            $statusInstalasi = strtolower(
-                (string) ($ins['status'] ?? '')
-            );
-
-            $done = $statusInstalasi === 'proses' ? 3 : 2;
-
-        } elseif ($statusPengajuan === 'installed') {
+        if (
+            $statusInstalasi === 'selesai'
+            || in_array($statusPengajuan, ['installed', 'active', 'aktif', 'completed', 'selesai'], true)
+        ) {
             $done = 4;
+        } elseif ($statusInstalasi === 'proses') {
+            $done = 3;
+        } elseif ($statusInstalasi === 'dijadwalkan' || $statusPengajuan === 'scheduled') {
+            $done = 2;
+        } elseif (in_array($statusPengajuan, ['approved', 'disetujui'], true)) {
+            $done = 1;
         }
     }
 
-    $statusSub = strtolower(
-        (string) ($sub['status'] ?? '')
-    );
+    $statusSub = strtolower(trim((string) ($sub['status'] ?? '')));
+    $statusCustomer = strtolower(trim((string) ($cust['status_langganan'] ?? '')));
+    $customerAktif = in_array($statusCustomer, ['active', 'aktif'], true);
 
-    if ($done >= 4 && $statusSub === 'active') {
+    if ($done >= 4 && in_array($statusSub, ['active', 'aktif'], true)) {
         $done = 5;
     }
 
-    $statusCustomer = strtolower(
-        trim((string) ($cust['status_langganan'] ?? ''))
-    );
-
-    if (
-        $done >= 5
-        && in_array($statusCustomer, ['active', 'aktif'], true)
-    ) {
+    if ($done >= 4 && $customerAktif) {
         $done = 6;
     }
 }
