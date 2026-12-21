@@ -15,7 +15,7 @@ declare(strict_types=1);
 |   3. Admin "Aktifkan pelanggan"
 |                                (customers.status_langganan = aktif, paket_id, pppoe_username)
 |
-| Tampilan: assets/pemasangan.css dan assets/pemasangan.js.
+| Tampilan: assets/css/pemasangan.css dan assets/js/pemasangan.js.
 | Semua kolom opsional dicek dulu keberadaannya, jadi perbedaan struktur
 | tabel tidak membuat halaman error.
 |--------------------------------------------------------------------------
@@ -719,8 +719,8 @@ $tabMeta = [
     'aktif'    => ['bi-wifi', 'Sudah aktif', 'Pelanggan sudah bisa memakai internet'],
 ];
 
-$cssVersion = (int) @filemtime(__DIR__ . '/assets/pemasangan.css');
-$jsVersion = (int) @filemtime(__DIR__ . '/assets/pemasangan.js');
+$cssVersion = (int) @filemtime(__DIR__ . '/assets/css/pemasangan.css');
+$jsVersion = (int) @filemtime(__DIR__ . '/assets/js/pemasangan.js');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -731,8 +731,8 @@ $jsVersion = (int) @filemtime(__DIR__ . '/assets/pemasangan.js');
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link href="assets/admin.css" rel="stylesheet">
-    <link href="assets/pemasangan.css?v=<?= $cssVersion; ?>" rel="stylesheet">
-    <script defer src="assets/pemasangan.js?v=<?= $jsVersion; ?>"></script>
+    <link href="assets/css/pemasangan.css?v=<?= $cssVersion; ?>" rel="stylesheet">
+    <script defer src="assets/js/pemasangan.js?v=<?= $jsVersion; ?>"></script>
 </head>
 <body>
 <div class="admin-shell">
