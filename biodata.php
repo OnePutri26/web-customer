@@ -31,16 +31,28 @@ if (is_file($cfgFile)) {
     require_once $cfgFile;
 }
 
-/* Sudah punya akun dalam alur ini / sudah login sebagai customer: langsung cek coverage. */
-if (
-    $_SERVER['REQUEST_METHOD'] !== 'POST'
-    && !isset($_GET['sukses'])
-    && function_exists('isFlowCustomer')
-    && isFlowCustomer()
-) {
-    header('Location: coverage.php');
+/*
+ * Form biodata SELALU ditampilkan (tidak ada redirect otomatis ke coverage).
+ * - biodata.php?baru=1 : lupakan pendaftaran sebelumnya di browser ini,
+ *   lalu tampilkan form kosong untuk mendaftar dengan data lain.
+ * - Kalau browser ini baru saja mendaftar, form tetap tampil dan di atasnya
+ *   ada pilihan "Lanjut ke Cek Coverage" atau "Daftar dengan data lain".
+ */
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && isset($_GET['baru'])) {
+    unset(
+        $_SESSION['flow_user_id'], $_SESSION['flow'], $_SESSION['bd_username'], $_SESSION['bd_cid'],
+        $_SESSION['bd_lead_id'], $_SESSION['bd_saved_notice'], $_SESSION['bd_saved_at'],
+        $_SESSION['bd_promo_code'], $_SESSION['otp_register'], $_SESSION['login_success'],
+        $_SESSION['bd_cov_redirect_at']
+    );
+    header('Location: biodata.php', true, 303);
     exit;
 }
+$bdSudahDaftar = $_SERVER['REQUEST_METHOD'] !== 'POST'
+    && !isset($_GET['sukses'])
+    && (int) ($_SESSION['flow_user_id'] ?? 0) > 0;
+$bdUsernameTerdaftar = (string) ($_SESSION['bd_username'] ?? '');
+$bdCoverageMenolak = false;
 
 if (!function_exists('appUrl')) {
     function appUrl(string $file): string
@@ -209,7 +221,14 @@ $dbConn = (isset($conn) && $conn instanceof mysqli) ? $conn : null;
 /* Alamat halaman ini tanpa query string (paket/wilayah/promo dikirim lewat input tersembunyi). */
 $selfUrl = strtok((string)($_SERVER['REQUEST_URI'] ?? 'biodata.php'), '?') ?: 'biodata.php';
 
-if (empty($_SESSION['bd_csrf'])) {
+/* Form ini jangan diambil dari cache browser (tombol Kembali), supaya token
+   CSRF di halaman selalu yang terbaru. */
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+
+/* true = sesi baru dibuat di request ini (cookie sesi tidak terkirim / hilang). */
+$bdSessionBaru = empty($_SESSION['bd_csrf']);
+if ($bdSessionBaru) {
     $_SESSION['bd_csrf'] = bin2hex(random_bytes(32));
 }
 
@@ -251,12 +270,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $old[$k] = mb_substr(trim((string)$v), 0, $k === 'alamat' ? 500 : 150);
     }
 
-    $csrfOk = hash_equals($_SESSION['bd_csrf'], (string)($_POST['csrf'] ?? ''));
-    $isBot  = trim((string)($_POST['website'] ?? '')) !== '';
+    $csrfOk = hash_equals((string) $_SESSION['bd_csrf'], (string)($_POST['csrf'] ?? ''));
+    $isBot  = trim((string)($_POST['bd_hp_note'] ?? '')) !== '';
     $tooFast = isset($_SESSION['bd_last']) && (time() - (int)$_SESSION['bd_last']) < 3;
 
-    if (!$csrfOk || $isBot) {
-        $formError = 'Sesi formulir tidak valid. Muat ulang halaman lalu coba lagi.';
+    if ($isBot) {
+        $formError = 'Formulir tidak dapat diproses. Muat ulang halaman lalu coba lagi.';
+    } elseif (!$csrfOk && $bdSessionBaru) {
+        /* Browser tidak mengirim cookie sesi: setiap request dianggap pengunjung baru. */
+        error_log('Biodata: cookie sesi tidak terkirim (session_id=' . session_id()
+            . ', save_path=' . session_save_path() . ', host=' . ($_SERVER['HTTP_HOST'] ?? '') . ')');
+        $formError = 'Sesi Anda tidak tersimpan di browser. Pastikan cookie tidak diblokir, '
+            . 'buka halaman ini dari alamat yang sama (mis. selalu https://yesnet.my.id), lalu tekan Simpan sekali lagi.';
+    } elseif (!$csrfOk) {
+        /* Token lama (halaman dibuka terlalu lama / dari tombol Kembali).
+           Form ditampilkan lagi dengan token baru; data yang sudah diisi tetap ada. */
+        $formError = 'Halaman ini sudah diperbarui. Isi ulang password, lalu tekan Simpan sekali lagi.';
     } elseif ($tooFast) {
         $formError = 'Mohon tunggu beberapa detik sebelum mengirim ulang.';
     } else {
@@ -463,7 +492,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 /* ---------- Halaman sukses (setelah redirect) ---------- */
 $lead = null;
-if ($_SERVER['REQUEST_METHOD'] !== 'POST' && isset($_GET['sukses']) && !empty($_SESSION['bd_lead_id']) && $dbConn) {
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && isset($_GET['sukses']) && !$bdCoverageMenolak && !empty($_SESSION['bd_lead_id']) && $dbConn) {
     try {
         $r = $dbConn->query('SELECT * FROM calon_pelanggan WHERE id = ' . (int)$_SESSION['bd_lead_id'] . ' LIMIT 1');
         $lead = $r ? $r->fetch_assoc() : null;
@@ -865,7 +894,11 @@ a { color: var(--accent); }
   <!-- ===== Tersimpan, tetapi ringkasan tidak bisa dimuat ===== -->
   <section class="bd-card bd-success" aria-labelledby="judul-sukses2">
     <h1 id="judul-sukses2">Pendaftaran Anda sudah tersimpan</h1>
+    <?php if ($bdCoverageMenolak): ?>
+    <p>Akun Anda sudah dibuat, tetapi halaman cek coverage belum bisa dibuka. Silakan hubungi kami lewat WhatsApp, atau login memakai username dan password yang tadi Anda buat.</p>
+    <?php else: ?>
     <p>Akun Anda sudah dibuat. Lanjutkan ke pengecekan coverage, atau login memakai username dan password yang tadi Anda buat.</p>
+    <?php endif; ?>
     <div class="bd-actions">
       <a href="<?= e($coverageUrl) ?>" class="bd-btn bd-btn-primary bd-btn-block">Lanjut ke Pengecekan Coverage <?= ic('arrow') ?></a>
       <a href="<?= e($loginPageUrl) ?>" class="bd-btn bd-btn-outline bd-btn-block">Login</a>
@@ -889,6 +922,17 @@ a { color: var(--accent); }
 
   <section class="bd-card">
     <noscript><div class="bd-noscript">Aktifkan JavaScript agar pilihan provinsi sampai kelurahan dapat dimuat.</div></noscript>
+
+    <?php if ($bdSudahDaftar && !$hasErr): ?>
+    <div class="bd-note">
+      <span>Anda sudah mendaftar<?= $bdUsernameTerdaftar !== '' ? ' sebagai <strong>' . e($bdUsernameTerdaftar) . '</strong>' : '' ?> di browser ini.
+        Lanjutkan ke cek coverage, atau isi form di bawah untuk mendaftar dengan data lain.</span>
+      <span style="display:flex;gap:12px;flex-wrap:wrap">
+        <a href="<?= e($coverageUrl) ?>"><strong>Lanjut ke Cek Coverage &rarr;</strong></a>
+        <a href="biodata.php?baru=1">Daftar dengan data lain</a>
+      </span>
+    </div>
+    <?php endif; ?>
 
     <?php if ($hasErr): ?>
     <div class="bd-alert" role="alert"><?= ic('alert') ?><span><?= $formError !== '' ? e($formError) : 'Periksa kembali isian yang ditandai merah.' ?></span></div>
@@ -921,7 +965,7 @@ a { color: var(--accent); }
       <input type="hidden" name="paket" value="<?= (int)$paketId ?>">
       <input type="hidden" name="wilayah" value="<?= e($wilayahReq) ?>">
       <input type="hidden" name="promo" value="<?= e($promoCode) ?>">
-      <div class="bd-hp" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+      <div class="bd-hp" aria-hidden="true"><label>Jangan diisi<input type="text" name="bd_hp_note" value="" tabindex="-1" autocomplete="off" data-lpignore="true" data-1p-ignore></label></div>
 
       <div class="bd-sec-head">
         <div class="bd-sec-ic"><?= ic('user') ?></div>
