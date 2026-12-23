@@ -10,6 +10,13 @@ require_once "../config/database.php";
 
 requireRole('customer');
 
+/* Koneksi ke API billing (lihat config/billing_api.php). Bersifat opsional:
+   kalau file atau pengaturannya belum ada, halaman tetap jalan seperti biasa. */
+$billingApiFile = __DIR__ . '/../config/billing_api.php';
+if (is_file($billingApiFile)) {
+    require_once $billingApiFile;
+}
+
 date_default_timezone_set('Asia/Jakarta');
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
@@ -40,7 +47,8 @@ function formatTanggal($tanggal): string
 
     $time = strtotime((string) $tanggal);
 
-    return $time ? date('d M Y', $time) : e($tanggal);
+    // Tidak di-escape di sini; yang memanggil sudah memakai e(), jadi tidak dobel.
+    return $time ? date('d M Y', $time) : (string) $tanggal;
 }
 
 function tableExists(mysqli $conn, string $table): bool
@@ -184,7 +192,8 @@ function normalizeBillStatus($status): string
  *   ALTER TABLE customers
  *     ADD COLUMN cid VARCHAR(30) NULL DEFAULT NULL AFTER user_id,
  *     ADD UNIQUE KEY uq_customers_cid (cid);
- * Jika kolom belum ada atau CID kosong, tombol pembayaran eksternal tidak ditampilkan.
+ * Jika kolom belum ada atau CID kosong, tombol bayar tetap tampil, tetapi CID
+ * tidak ditampilkan dan data dari API billing tidak bisa dicocokkan.
  */
 function resolveCustomerCid(array $customer): string
 {
@@ -430,6 +439,40 @@ $kodePelanggan = $customer['kode_pelanggan'] ?? '';
 /* CID pelanggan untuk identitas dan kategori tempat. */
 $cid = resolveCustomerCid($customer);
 $cidCategory = billingCustomerCidCategory($cid);
+
+/*
+ * Data dari sistem billing (sesuai Dokumentasi API): siklus tagihan dan
+ * status internet. Dicocokkan lewat ref_no di billing = CID YesNet.
+ * Hasil disimpan 10 menit per CID supaya API tidak dipanggil setiap kali
+ * halaman dibuka. Kalau API gagal, halaman tetap tampil tanpa data ini.
+ */
+$billingRemote = null;
+
+if ($cid !== '' && function_exists('yn_billing_find_by_ref')) {
+    try {
+        $cacheKey = preg_replace('/[^A-Za-z0-9_-]/', '_', $cid);
+        $cacheFile = yn_billing_cache_file('cust_' . $cacheKey . '.json');
+        $cached = is_file($cacheFile) && filemtime($cacheFile) > time() - 600
+            ? json_decode((string) file_get_contents($cacheFile), true)
+            : null;
+
+        if (is_array($cached)) {
+            $billingRemote = $cached['data'] ?? null;
+        } else {
+            try {
+                $found = yn_billing_find_by_ref($cid);
+                $billingRemote = $found ? yn_billing_summary($found) : null;
+            } catch (Throwable $e) {
+                error_log('Billing YESNET API: ' . $e->getMessage());
+                $billingRemote = null;
+            }
+            file_put_contents($cacheFile, json_encode(['data' => $billingRemote]), LOCK_EX);
+        }
+    } catch (Throwable $e) {
+        error_log('Billing YESNET API cache: ' . $e->getMessage());
+        $billingRemote = null;
+    }
+}
 
 $statusLangganan = normalizeSubscriptionStatus($customer['status_langganan'] ?? '');
 
@@ -1161,6 +1204,25 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                                 <dt>Kategori CID</dt>
                                 <dd><?= e($cidCategory); ?></dd>
                             </div>
+
+                            <?php if ($billingRemote): ?>
+                                <?php if (($billingRemote['siklus'] ?? '') !== ''): ?>
+                                    <div>
+                                        <dt>Siklus tagihan</dt>
+                                        <dd>
+                                            <?= e($billingRemote['siklus']); ?>
+                                            <?php if (($billingRemote['siklus_tanggal'] ?? '') !== ''): ?>
+                                                <small>(<?= e($billingRemote['siklus_tanggal']); ?>)</small>
+                                            <?php endif; ?>
+                                        </dd>
+                                    </div>
+                                <?php endif; ?>
+
+                                <div>
+                                    <dt>Status internet</dt>
+                                    <dd><?= !empty($billingRemote['internet_aktif']) ? 'Aktif' : 'Tidak aktif'; ?></dd>
+                                </div>
+                            <?php endif; ?>
 
                             <div>
                                 <dt>Nama</dt>

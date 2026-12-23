@@ -206,7 +206,7 @@ $coverageUrl = appUrl('coverage.php');
 $cssVer = @filemtime(__DIR__ . '/css/biodata.css') ?: 1;
 $jsVer  = @filemtime(__DIR__ . '/js/biodata.js') ?: 1;
 $dbConn = (isset($conn) && $conn instanceof mysqli) ? $conn : null;
-$selfUrl = strtok((string)($_SERVER['REQUEST_URI'] ?? 'biodata.php'), '?');
+$selfUrl = strtok((string)($_SERVER['REQUEST_URI'] ?? 'biodata.php'), '?'); //apakah ini yang membuat error? dan masih masuk ke link yang sama
 
 if (empty($_SESSION['bd_csrf'])) {
     $_SESSION['bd_csrf'] = bin2hex(random_bytes(32));
@@ -435,6 +435,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['bd_last'] = time();
                     $_SESSION['bd_csrf'] = bin2hex(random_bytes(32));
                     /* Langsung ke cek coverage: alamat & koordinat biodata dipakai untuk menaruh pin. */
+                    //tetapi masih masuk ke halaman yang sama, sehingga tidak bisa menampilkan pesan sukses.
+                    //data sudah tersimpan di database, tetapi halaman biodata.php masih menampilkan form biodata. sehinggga user mengira data belum tersimpan
                     $_SESSION['bd_saved_notice'] = 'Biodata dan akun berhasil disimpan. Sekarang tandai lokasi rumah Anda di peta.';
                     $covQuery = [
                         'auto'   => 1,
@@ -468,6 +470,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' && isset($_GET['sukses']) && !empty($_
         $lead = $r ? $r->fetch_assoc() : null;
     } catch (Throwable $ex) {
         error_log('Biodata baca: ' . $ex->getMessage());
+        //$lead tetap null, tapi halamannya masih menampilkan form biodata
     }
 }
 
