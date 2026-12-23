@@ -206,7 +206,8 @@ $coverageUrl = appUrl('coverage.php');
 $cssVer = @filemtime(__DIR__ . '/css/biodata.css') ?: 1;
 $jsVer  = @filemtime(__DIR__ . '/js/biodata.js') ?: 1;
 $dbConn = (isset($conn) && $conn instanceof mysqli) ? $conn : null;
-$selfUrl = strtok((string)($_SERVER['REQUEST_URI'] ?? 'biodata.php'), '?'); //apakah ini yang membuat error? dan masih masuk ke link yang sama
+/* Alamat halaman ini tanpa query string (paket/wilayah/promo dikirim lewat input tersembunyi). */
+$selfUrl = strtok((string)($_SERVER['REQUEST_URI'] ?? 'biodata.php'), '?') ?: 'biodata.php';
 
 if (empty($_SESSION['bd_csrf'])) {
     $_SESSION['bd_csrf'] = bin2hex(random_bytes(32));
@@ -434,19 +435,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     $_SESSION['bd_last'] = time();
                     $_SESSION['bd_csrf'] = bin2hex(random_bytes(32));
-                    /* Langsung ke cek coverage: alamat & koordinat biodata dipakai untuk menaruh pin. */
-                    //tetapi masih masuk ke halaman yang sama, sehingga tidak bisa menampilkan pesan sukses.
-                    //data sudah tersimpan di database, tetapi halaman biodata.php masih menampilkan form biodata. sehinggga user mengira data belum tersimpan
+                    /*
+                     * Tampilkan dulu halaman "Data berhasil disimpan" (biodata.php?sukses=1).
+                     * Dari sana pelanggan menekan "Lanjut ke Pengecekan Coverage".
+                     * Dulu langsung dilempar ke coverage.php; kalau coverage.php
+                     * mengembalikan ke biodata.php, pelanggan hanya melihat form
+                     * kosong lagi dan mengira datanya belum tersimpan.
+                     */
                     $_SESSION['bd_saved_notice'] = 'Biodata dan akun berhasil disimpan. Sekarang tandai lokasi rumah Anda di peta.';
-                    $covQuery = [
-                        'auto'   => 1,
-                        'alamat' => implode(', ', array_filter([$alamat, $kel, $kec, $kota, $prov])),
-                    ];
-                    if ($lat !== null && $lng !== null) {
-                        $covQuery['lat'] = $lat;
-                        $covQuery['lng'] = $lng;
-                    }
-                    header('Location: ' . $coverageUrl . '?' . http_build_query($covQuery));
+                    $_SESSION['bd_saved_at'] = time();
+                    session_write_close(); // pastikan sesi baru tersimpan sebelum pindah halaman
+                    header('Location: ' . $selfUrl . '?sukses=1', true, 303);
                     exit;
                 } catch (Throwable $ex) {
                     if ($txOpen) {
@@ -491,6 +490,13 @@ if ($lead) {
     $lanjutUrl = $coverageUrl . (strpos($coverageUrl, '?') === false ? '?' : '&') . http_build_query($q);
 }
 
+/* Sudah tersimpan tetapi data sesi tidak terbaca (mis. sesi berganti):
+   jangan tampilkan form kosong lagi, tampilkan konfirmasi singkat. */
+$suksesTanpaData = !$lead
+    && $_SERVER['REQUEST_METHOD'] !== 'POST'
+    && isset($_GET['sukses']);
+$loginPageUrl = appUrl('login.php');
+
 $hasErr = $errors || $formError !== '';
 $fe = static function (string $k) use ($errors): string {
     return '<small class="bd-err" id="err-' . e($k) . '" role="alert">' . e($errors[$k] ?? '') . '</small>';
@@ -501,7 +507,7 @@ $fe = static function (string $k) use ($errors): string {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title><?= $lead ? 'Data Berhasil Disimpan' : 'Isi Biodata & Cek Coverage' ?> - YesNet</title>
+<title><?= ($lead || $suksesTanpaData) ? 'Data Berhasil Disimpan' : 'Isi Biodata & Cek Coverage' ?> - YesNet</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0a1d4d">
 <meta name="color-scheme" content="light dark">
@@ -855,6 +861,17 @@ a { color: var(--accent); }
     </div>
   </section>
 
+<?php elseif ($suksesTanpaData): ?>
+  <!-- ===== Tersimpan, tetapi ringkasan tidak bisa dimuat ===== -->
+  <section class="bd-card bd-success" aria-labelledby="judul-sukses2">
+    <h1 id="judul-sukses2">Pendaftaran Anda sudah tersimpan</h1>
+    <p>Akun Anda sudah dibuat. Lanjutkan ke pengecekan coverage, atau login memakai username dan password yang tadi Anda buat.</p>
+    <div class="bd-actions">
+      <a href="<?= e($coverageUrl) ?>" class="bd-btn bd-btn-primary bd-btn-block">Lanjut ke Pengecekan Coverage <?= ic('arrow') ?></a>
+      <a href="<?= e($loginPageUrl) ?>" class="bd-btn bd-btn-outline bd-btn-block">Login</a>
+    </div>
+  </section>
+
 <?php else: ?>
   <!-- ===== Form biodata ===== -->
   <div class="bd-hero">
@@ -1045,7 +1062,7 @@ a { color: var(--accent); }
   </div>
 </footer>
 
-<?php if (!$lead): ?>
+<?php if (!$lead && !$suksesTanpaData): ?>
 <script>
 /* YesNet - Halaman Biodata: dropdown wilayah, lokasi saya, validasi form */
 (function () {

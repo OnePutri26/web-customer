@@ -667,6 +667,53 @@ $pageTitle = 'Cek Coverage';
         .cv-tip strong { display: block; }
         .cv-tip p { margin: 2px 0 0; }
 
+
+        /* ---------- Tombol tema ---------- */
+        .cv-head-actions { display: flex; align-items: center; gap: 10px; }
+        .cv-theme { width: 40px; height: 40px; display: grid; place-items: center; flex: none; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #fff; cursor: pointer; transition: background .15s, transform .2s; }
+        .cv-theme:hover { background: rgba(255,255,255,.18); transform: rotate(-12deg); }
+        .cv-theme svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+        .cv-theme .t-sun { display: none; }
+        [data-theme="dark"] .cv-theme .t-sun { display: block; }
+        [data-theme="dark"] .cv-theme .t-moon { display: none; }
+
+        /* ---------- Tema gelap: dasar ---------- */
+        [data-theme="dark"] {
+            color-scheme: dark;
+            --paper: #0b1322; --card: #111b2e; --line: #24324f; --text: #e5ecf8; --muted: #93a2bf;
+        }
+        [data-theme="dark"] body { background: radial-gradient(circle at 1px 1px, rgba(148,178,255,.07) 1px, transparent 0) 0 0 / 22px 22px, #070d1a; }
+        [data-theme="dark"] .cv-header { background: #050b18; border-bottom: 1px solid #16223a; }
+        [data-theme="dark"] .cv-card { box-shadow: 0 1px 2px rgba(0,0,0,.4), 0 28px 60px -30px rgba(0,0,0,.85); }
+        [data-theme="dark"] .cv-btn:not(.primary) { background: #142038; color: var(--text); }
+        [data-theme="dark"] .cv-btn:not(.primary):hover { background: #1a2846; }
+        [data-theme="dark"] .cv-alert, [data-theme="dark"] .cv-alert.err { background: rgba(240,68,56,.1); border-color: rgba(240,68,56,.35); color: #fda29b; }
+        [data-theme="dark"] .cv-ok, [data-theme="dark"] .cv-alert.ok { background: rgba(18,183,106,.1); border-color: rgba(18,183,106,.35); color: #6ce9a6; }
+        [data-theme="dark"] .cv-footer { color: #7f8eaa; }
+        /* ---------- Tema gelap: halaman cek coverage ---------- */
+        [data-theme="dark"] .cv-head h1 { color: #f3f6fc; }
+        [data-theme="dark"] .cv-head p { color: #b3c0d8; }
+        [data-theme="dark"] .cv-input { background: #0b1426; border-color: #2a3a5c; color: var(--text); }
+        [data-theme="dark"] .cv-input::placeholder { color: #66769a; }
+        [data-theme="dark"] .cv-input:hover { border-color: #3a4d74; }
+        [data-theme="dark"] .cv-input:focus { border-color: #7fb0ff; box-shadow: 0 0 0 4px rgba(127,176,255,.18); }
+        [data-theme="dark"] .cv-seg button[aria-pressed="true"] { background: #22325a; color: #fff; box-shadow: none; }
+        [data-theme="dark"] .cv-map { border-color: #24324f; background: #0b1426; }
+        /* Peta jalan dibuat gelap; tampilan Satelit dibiarkan asli. */
+        [data-theme="dark"] .cv-map.is-street .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }
+        [data-theme="dark"] .cv-map .leaflet-bar a { background: #142038; color: #e5ecf8; border-bottom-color: #24324f; }
+        [data-theme="dark"] .cv-map .leaflet-bar a:hover { background: #1a2846; }
+        [data-theme="dark"] .cv-map .leaflet-control-attribution { background: rgba(10,18,33,.8); color: #93a2bf; }
+        [data-theme="dark"] .cv-map .leaflet-control-attribution a { color: #9cc2ff; }
+        [data-theme="dark"] .cv-map .leaflet-popup-content-wrapper, [data-theme="dark"] .cv-map .leaflet-popup-tip { background: #142038; color: #e5ecf8; }
+        [data-theme="dark"] .cv-legend { color: #c3cee3; }
+        [data-theme="dark"] .cv-legend .l-odp { border-color: #e5ecf8; }
+        [data-theme="dark"] .cv-status.ok { background: rgba(18,183,106,.1); border-color: rgba(18,183,106,.35); color: #6ce9a6; }
+        [data-theme="dark"] .cv-status.far { background: rgba(247,144,9,.1); border-color: rgba(247,144,9,.35); color: #fec84b; }
+        [data-theme="dark"] .cv-status .warn { color: #fec84b; }
+        [data-theme="dark"] .cv-status a { color: #9cc2ff; }
+        [data-theme="dark"] .cv-tip { background: rgba(127,176,255,.1); color: #b9d3ff; }
+
         @media (max-width: 600px) {
             .cv-main { padding: 20px 12px 36px; }
             .cv-card { padding: 18px; }
@@ -675,6 +722,18 @@ $pageTitle = 'Cek Coverage';
         }
         @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     </style>
+    <meta name="color-scheme" content="light dark">
+    <script>
+    /* Tema terang/gelap: sama dengan biodata.php (disimpan di localStorage 'yn-theme'). */
+    (function () {
+        var t = null;
+        try { t = localStorage.getItem('yn-theme'); } catch (e) {}
+        if (t !== 'light' && t !== 'dark') {
+            t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-theme', t);
+    })();
+    </script>
 </head>
 
 <body>
@@ -682,7 +741,13 @@ $pageTitle = 'Cek Coverage';
 <header class="cv-header">
     <div class="in">
         <a href="index.php" class="cv-logo" aria-label="YESNET beranda"><img src="logo-yesnet.png" alt="YESNET"></a>
-        <a href="index.php" class="cv-back">← Kembali</a>
+        <div class="cv-head-actions">
+            <button type="button" class="cv-theme" id="cvTheme" aria-label="Ganti tema terang/gelap" title="Ganti tema">
+                <svg class="t-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+                <svg class="t-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+            </button>
+            <a href="index.php" class="cv-back">← Kembali</a>
+        </div>
     </div>
 </header>
 
@@ -844,9 +909,11 @@ $pageTitle = 'Cek Coverage';
         maxNativeZoom: 19, maxZoom: 20, attribution: 'Tiles &copy; Esri, Maxar, Earthstar Geographics'
     });
     var btnMap = $('covLayerMap'), btnSat = $('covLayerSat');
+    $('covMap').classList.add('is-street');
     function useLayer(satellite) {
         if (satellite) { map.removeLayer(street); sat.addTo(map); }
         else { map.removeLayer(sat); street.addTo(map); }
+        $('covMap').classList.toggle('is-street', !satellite);
         btnMap.setAttribute('aria-pressed', satellite ? 'false' : 'true');
         btnSat.setAttribute('aria-pressed', satellite ? 'true' : 'false');
     }
@@ -1265,6 +1332,27 @@ $pageTitle = 'Cek Coverage';
         searchAddress();
     }
     setTimeout(function () { map.invalidateSize(); }, 200);
+})();
+</script>
+
+<script>
+/* Tombol tema terang/gelap. */
+(function () {
+    var btn = document.getElementById('cvTheme');
+    if (!btn) { return; }
+    var root = document.documentElement;
+    function sync() {
+        var dark = root.getAttribute('data-theme') === 'dark';
+        btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+        btn.setAttribute('aria-label', dark ? 'Aktifkan tema terang' : 'Aktifkan tema gelap');
+    }
+    btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        try { localStorage.setItem('yn-theme', next); } catch (e) {}
+        sync();
+    });
+    sync();
 })();
 </script>
 

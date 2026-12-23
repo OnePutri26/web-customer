@@ -61,9 +61,16 @@ function cov_hero(string $tone, string $title, string $sub): void
     <?php
 }
 
-/* ALUR: biodata (register.php) -> coverage.php -> halaman ini -> paket.php */
-if (!isFlowCustomer()) {
-    redirect('register.php');
+/* ALUR: biodata.php -> coverage.php -> halaman ini -> paket.php
+ * Pengecekan disamakan dengan coverage.php (dibaca langsung dari session),
+ * supaya tidak bergantung pada isi fungsi isFlowCustomer() di config/app.php.
+ * Belum isi biodata dan belum login -> kembali ke biodata.php (bukan register.php lama). */
+$covhFlowUserId = (int) ($_SESSION['flow_user_id'] ?? 0);
+$covhLoggedIn = (int) ($_SESSION['user_id'] ?? 0) > 0
+    && strtolower(trim((string) ($_SESSION['role'] ?? ''))) === 'customer';
+if ($covhFlowUserId <= 0 && !$covhLoggedIn) {
+    header('Location: biodata.php');
+    exit;
 }
 
 $flow = isset($_SESSION['flow']) && is_array($_SESSION['flow']) ? $_SESSION['flow'] : [];
@@ -617,6 +624,50 @@ $requestTone = $isRejected ? 'warn' : ($stage === 3 ? 'ok' : 'wait');
         .cv-field input:focus, .cv-field textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 4px rgba(22,119,255,.15); }
         .cv-hint { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; }
 
+
+        /* ---------- Tombol tema ---------- */
+        .cv-head-actions { display: flex; align-items: center; gap: 10px; }
+        .cv-theme { width: 40px; height: 40px; display: grid; place-items: center; flex: none; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #fff; cursor: pointer; transition: background .15s, transform .2s; }
+        .cv-theme:hover { background: rgba(255,255,255,.18); transform: rotate(-12deg); }
+        .cv-theme svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+        .cv-theme .t-sun { display: none; }
+        [data-theme="dark"] .cv-theme .t-sun { display: block; }
+        [data-theme="dark"] .cv-theme .t-moon { display: none; }
+
+        /* ---------- Tema gelap: dasar ---------- */
+        [data-theme="dark"] {
+            color-scheme: dark;
+            --paper: #0b1322; --card: #111b2e; --line: #24324f; --text: #e5ecf8; --muted: #93a2bf;
+        }
+        [data-theme="dark"] body { background: radial-gradient(circle at 1px 1px, rgba(148,178,255,.07) 1px, transparent 0) 0 0 / 22px 22px, #070d1a; }
+        [data-theme="dark"] .cv-header { background: #050b18; border-bottom: 1px solid #16223a; }
+        [data-theme="dark"] .cv-card { box-shadow: 0 1px 2px rgba(0,0,0,.4), 0 28px 60px -30px rgba(0,0,0,.85); }
+        [data-theme="dark"] .cv-btn:not(.primary) { background: #142038; color: var(--text); }
+        [data-theme="dark"] .cv-btn:not(.primary):hover { background: #1a2846; }
+        [data-theme="dark"] .cv-alert, [data-theme="dark"] .cv-alert.err { background: rgba(240,68,56,.1); border-color: rgba(240,68,56,.35); color: #fda29b; }
+        [data-theme="dark"] .cv-ok, [data-theme="dark"] .cv-alert.ok { background: rgba(18,183,106,.1); border-color: rgba(18,183,106,.35); color: #6ce9a6; }
+        [data-theme="dark"] .cv-footer { color: #7f8eaa; }
+        /* ---------- Tema gelap: halaman hasil coverage ---------- */
+        [data-theme="dark"] .cv-hero { background: #0a1428; }
+        [data-theme="dark"] .cv-lead { color: #b3c0d8; }
+        [data-theme="dark"] .cv-meta dd { color: #f3f6fc; }
+        [data-theme="dark"] .cv-ticket { background: #0d1629; border-color: #33466e; }
+        [data-theme="dark"] .cv-copy { background: #142038; color: var(--text); }
+        [data-theme="dark"] .cv-copy:hover { background: #1a2846; border-color: #33466e; }
+        [data-theme="dark"] .cv-near { background: rgba(247,144,9,.1); border-color: rgba(247,144,9,.35); color: #fec84b; }
+        [data-theme="dark"] .cv-near a { color: #9cc2ff; }
+        [data-theme="dark"] .cv-track li.done, [data-theme="dark"] .cv-track li.now { color: #f3f6fc; }
+        [data-theme="dark"] .cv-track li::before { background: #111b2e; }
+        [data-theme="dark"] .cv-track li.done::before { background: var(--ok); }
+        [data-theme="dark"] .cv-track li.now::before { border-color: #7fb0ff; color: #9cc2ff; }
+        [data-theme="dark"] .cv-notes li { background: #0d1629; }
+        [data-theme="dark"] .cv-notes li.warn { background: rgba(247,144,9,.1); }
+        [data-theme="dark"] .cv-form h2, [data-theme="dark"] .cv-group { color: #f3f6fc; }
+        [data-theme="dark"] .cv-field input, [data-theme="dark"] .cv-field textarea { background: #0b1426; border-color: #2a3a5c; color: var(--text); }
+        [data-theme="dark"] .cv-field input::placeholder, [data-theme="dark"] .cv-field textarea::placeholder { color: #66769a; }
+        [data-theme="dark"] .cv-field input:hover, [data-theme="dark"] .cv-field textarea:hover { border-color: #3a4d74; }
+        [data-theme="dark"] .cv-field input:focus, [data-theme="dark"] .cv-field textarea:focus { border-color: #7fb0ff; box-shadow: 0 0 0 4px rgba(127,176,255,.18); }
+
         @media (max-width: 600px) {
             .cv-main { padding: 20px 12px 36px; }
             .cv-body { padding: 22px 18px 26px; }
@@ -631,13 +682,31 @@ $requestTone = $isRejected ? 'warn' : ($stage === 3 ? 'ok' : 'wait');
             * { transition: none !important; }
         }
     </style>
+    <meta name="color-scheme" content="light dark">
+    <script>
+    /* Tema terang/gelap: sama dengan biodata.php (disimpan di localStorage 'yn-theme'). */
+    (function () {
+        var t = null;
+        try { t = localStorage.getItem('yn-theme'); } catch (e) {}
+        if (t !== 'light' && t !== 'dark') {
+            t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-theme', t);
+    })();
+    </script>
 </head>
 <body>
 
 <header class="cv-header">
     <div class="in">
         <a href="index.php" class="cv-logo" aria-label="YESNET beranda"><img src="logo-yesnet.png" alt="YESNET"></a>
-        <a href="<?= cov_h(COV_FORM_URL) ?>" class="cv-back">← Cek alamat lain</a>
+        <div class="cv-head-actions">
+            <button type="button" class="cv-theme" id="cvTheme" aria-label="Ganti tema terang/gelap" title="Ganti tema">
+                <svg class="t-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+                <svg class="t-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+            </button>
+            <a href="<?= cov_h(COV_FORM_URL) ?>" class="cv-back">← Cek alamat lain</a>
+        </div>
     </div>
 </header>
 
@@ -872,6 +941,27 @@ $requestTone = $isRejected ? 'warn' : ($stage === 3 ? 'ok' : 'wait');
             }
         });
     }
+})();
+</script>
+
+<script>
+/* Tombol tema terang/gelap. */
+(function () {
+    var btn = document.getElementById('cvTheme');
+    if (!btn) { return; }
+    var root = document.documentElement;
+    function sync() {
+        var dark = root.getAttribute('data-theme') === 'dark';
+        btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+        btn.setAttribute('aria-label', dark ? 'Aktifkan tema terang' : 'Aktifkan tema gelap');
+    }
+    btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        try { localStorage.setItem('yn-theme', next); } catch (e) {}
+        sync();
+    });
+    sync();
 })();
 </script>
 
