@@ -238,7 +238,10 @@ function yn_billing_cycles(): array
             $out[(int) $row['id']] = $row;
         }
     }
-    file_put_contents($file, json_encode($out), LOCK_EX);
+    // Hasil kosong tidak disimpan, supaya dicoba lagi pada pemanggilan berikutnya.
+    if ($out) {
+        file_put_contents($file, json_encode($out), LOCK_EX);
+    }
     return $out;
 }
 
@@ -259,7 +262,7 @@ function yn_billing_summary(array $c): array
         'ref_no'          => $c['ref_no'] ?? '',
         'nama'            => $c['name'] ?? '',
         'paket'           => $c['item_name'] ?? '',
-        'alamat'          => $c['full_address'] ?: ($c['address'] ?? ''),
+        'alamat'          => ($c['full_address'] ?? '') ?: ($c['address'] ?? ''),
         'status'          => $c['status_label'] ?? ($c['status'] ?? ''),
         'aktif'           => empty($c['is_deactive']),
         'internet_aktif'  => (int) ($c['is_internet_active'] ?? 0) === 1,

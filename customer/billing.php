@@ -462,11 +462,12 @@ if ($cid !== '' && function_exists('yn_billing_find_by_ref')) {
             try {
                 $found = yn_billing_find_by_ref($cid);
                 $billingRemote = $found ? yn_billing_summary($found) : null;
+                // Simpan hanya kalau API berhasil dijawab, supaya kegagalan tidak ikut tersimpan.
+                file_put_contents($cacheFile, json_encode(['data' => $billingRemote]), LOCK_EX);
             } catch (Throwable $e) {
                 error_log('Billing YESNET API: ' . $e->getMessage());
                 $billingRemote = null;
             }
-            file_put_contents($cacheFile, json_encode(['data' => $billingRemote]), LOCK_EX);
         }
     } catch (Throwable $e) {
         error_log('Billing YESNET API cache: ' . $e->getMessage());
