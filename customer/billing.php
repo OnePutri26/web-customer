@@ -22,6 +22,7 @@ date_default_timezone_set('Asia/Jakarta');
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 const EXTERNAL_PAYMENT_URL = 'https://www.sinaralamabadi.com/tagihan';
+const EXTERNAL_INVOICE_URL = 'https://www.sinaralamabadi.com/invoice/unpaid/';
 
 /*
 |--------------------------------------------------------------------------
@@ -211,6 +212,8 @@ function billingCustomerCidCategory(string $cid): string
         'TAS8' => 'Yeshome Tas 8',
         'YHJ' => 'Yeshome Jakarta',
         'YHS' => 'Yeshome Surabaya',
+        'YHD' => 'Yeshome Depok',
+        'MTH' => 'MTH',
         'CMP' => 'Yeshome Cempaka',
         'SDA' => 'Yeshome Sidoarjo',
         'KTP' => 'Yeshome Ketapang',
@@ -439,6 +442,14 @@ $kodePelanggan = $customer['kode_pelanggan'] ?? '';
 /* CID pelanggan untuk identitas dan kategori tempat. */
 $cid = resolveCustomerCid($customer);
 $cidCategory = billingCustomerCidCategory($cid);
+
+/* CID berformat billing → tombol bayar langsung membuka daftar tagihan CID itu.
+   CID lain (atau kosong) → halaman tagihan umum, CID diketik manual. */
+$paymentUrl = EXTERNAL_PAYMENT_URL;
+$isBillingCid = preg_match('/^(TAS10|TAS8|CMP|SDA|KTP|YHD|YHJ|YHS|MTH|CG|MP|S8|TN|YC|YH|YP|KL)[0-9]{9}$/', $cid) === 1;
+if ($isBillingCid) {
+    $paymentUrl = EXTERNAL_INVOICE_URL . rawurlencode($cid);
+}
 
 /*
  * Data dari sistem billing (sesuai Dokumentasi API): siklus tagihan dan
@@ -1127,7 +1138,9 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                         <!-- TOMBOL BAYAR: selalu tampil, tap langsung ke halaman pembayaran -->
                         <p class="bill-invoice-note">
                             Anda akan melanjutkan ke halaman pembayaran resmi Sinar Alam Abadi.
-                            <?php if ($cid !== ''): ?>
+                            <?php if ($isBillingCid): ?>
+                                Tagihan untuk CID <strong><?= e($cid); ?></strong> akan langsung ditampilkan.
+                            <?php elseif ($cid !== ''): ?>
                                 Masukkan CID <strong><?= e($cid); ?></strong> di halaman tersebut.
                             <?php else: ?>
                                 Siapkan CID Anda untuk dimasukkan di halaman tersebut.
@@ -1135,7 +1148,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
                         </p>
 
                         <a
-                            href="<?= e(EXTERNAL_PAYMENT_URL); ?>"
+                            href="<?= e($paymentUrl); ?>"
                             class="bill-pay-button"
                             target="_blank"
                             rel="noopener noreferrer"
