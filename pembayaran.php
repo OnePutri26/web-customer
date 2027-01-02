@@ -131,12 +131,22 @@ function pembayaranMetodeGroups(): array
                 'gopay'     => ['label' => 'GoPay',     'persen' => 4.38, 'channels' => ['GOPAY']],
                 'ovo'       => ['label' => 'OVO',       'persen' => 4.38, 'channels' => ['OVO']],
                 'linkaja'   => ['label' => 'LinkAja',   'persen' => 4.38, 'channels' => ['LINKAJA']],
+                'astrapay'  => ['label' => 'AstraPay',  'persen' => 4.38, 'channels' => ['ASTRAPAY']],
+                'jeniuspay' => ['label' => 'Jenius Pay','persen' => 4.38, 'channels' => ['JENIUSPAY']],
             ],
         ],
         'retail' => [
             'label' => 'Outlet Ritel',
             'items' => [
-                'alfamart' => ['label' => 'Alfamart', 'persen' => 2.28, 'channels' => ['ALFAMART']],
+                'alfamart'  => ['label' => 'Alfamart',  'persen' => 2.28, 'channels' => ['ALFAMART']],
+                'indomaret' => ['label' => 'Indomaret', 'persen' => 4.38, 'channels' => ['INDOMARET']],
+            ],
+        ],
+        'direct_debit' => [
+            'label' => 'Direct Debit',
+            'items' => [
+                'dd_bri' => ['label' => 'Direct Debit BRI', 'persen' => 4.38, 'channels' => ['DD_BRI']],
+                'dd_bca' => ['label' => 'BCA KlikPay',      'persen' => 4.38, 'channels' => ['DD_BCA_KLIKPAY']],
             ],
         ],
         'card' => [
